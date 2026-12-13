@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -62,14 +63,118 @@ class CorpusDocument:
         return estimate_tokens(self.content)
 
 
+_REGRESSION_REF_RE = re.compile(
+    r"(?im)^.*(?:regression\s+(?:in|from)|follow-?up\s+to|reverts?\s+commit).*$"
+)
+_TICKET_REF_RE = re.compile(
+    r"(?i)\b(?:fixed|fixes|closes|closed|refs?|see|ticket|issue|pr|pull\s+request)\s*#?\s*\d+\b"
+)
+_BARE_HASH_NUM_RE = re.compile(r"#\d{3,6}\b")
+_HEX_SHA_RE = re.compile(r"\b[0-9a-f]{7,40}\b")
+_URL_RE = re.compile(r"https?://\S+")
+_EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
+
+
+def scrub_leakage(text: str, *, keep_hex_in_code: bool = False) -> str:
+    """Remove commit SHAs, ticket/PR numbers, regression back-references, URLs, and emails."""
+    out = _REGRESSION_REF_RE.sub("[redacted-backref]", text)
+    out = _URL_RE.sub("[redacted-url]", out)
+    out = _EMAIL_RE.sub("[redacted-email]", out)
+    out = _TICKET_REF_RE.sub("[redacted-ticket]", out)
+    out = _BARE_HASH_NUM_RE.sub("#[redacted]", out)
+    if not keep_hex_in_code:
+        out = _HEX_SHA_RE.sub("[redacted-sha]", out)
+    return out
+
+
+def load_snapshot_at_ref(
+    repo_path: str | Path,
+    ref: str,
+    *,
+    pathspecs: list[str] | None = None,
+    max_file_bytes: int = 350_000,
+    max_tokens: int | None = None,
+) -> list[CorpusDocument]:
+    """Load exact production source tree at a historical Git ref (zero future leakage).
+
+    Uses `git ls-tree -r` + `git cat-file --batch` for sub-second extraction.
+    """
+    repo = Path(repo_path)
+    ls_cmd = ["git", "-C", str(repo), "ls-tree", "-r", "--full-tree", ref]
+    if pathspecs:
+        ls_cmd.append("--")
+        ls_cmd.extend(pathspecs)
+    ls_out = subprocess.check_output(ls_cmd, text=True, errors="replace")
+
+    targets: list[tuple[str, str]] = []
+    for line in ls_out.splitlines():
+        if not line:
+            continue
+        meta, rel = line.split("\t", 1)
+        parts = meta.split()
+        if len(parts) < 3 or parts[1] != "blob":
+            continue
+        blob_sha = parts[2]
+        if any(rel.endswith(suf) for suf in DEFAULT_SKIP_SUFFIXES):
+            continue
+        if "/locale/" in rel or rel.endswith(".po") or rel.endswith(".mo"):
+            continue
+        targets.append((blob_sha, rel))
+
+    if not targets:
+        return []
+
+    batch_input = "".join(f"{sha}\n" for sha, _ in targets).encode("utf-8")
+    proc = subprocess.run(
+        ["git", "-C", str(repo), "cat-file", "--batch"],
+        input=batch_input,
+        capture_output=True,
+        check=True,
+    )
+    raw_bytes = proc.stdout
+    pos = 0
+    docs: list[CorpusDocument] = []
+    used_tokens = 0
+
+    for _sha, rel in targets:
+        nl = raw_bytes.index(b"\n", pos)
+        header = raw_bytes[pos:nl].decode("utf-8", errors="replace")
+        pos = nl + 1
+        hparts = header.split()
+        if len(hparts) < 3 or hparts[1] != "blob":
+            continue
+        size = int(hparts[2])
+        blob = raw_bytes[pos : pos + size]
+        pos += size + 1  # trailing LF
+        if size > max_file_bytes or b"\x00" in blob:
+            continue
+        text = blob.decode("utf-8", errors="replace")
+        content = f"=== SNAPSHOT FILE: {rel} ===\n{text}"
+        toks = estimate_tokens(content)
+        if max_tokens is not None and used_tokens + toks > max_tokens:
+            break
+        docs.append(
+            CorpusDocument(
+                doc_id=f"snap:{rel}",
+                kind="file",
+                title=rel,
+                content=content,
+                metadata={"path": rel, "ref": ref},
+            )
+        )
+        used_tokens += toks
+    return docs
+
+
 def load_git_history(
     repo_path: str | Path,
     *,
     rev_range: str = "HEAD",
     pathspecs: list[str] | None = None,
     max_tokens: int | None = None,
-    max_commit_chars: int = 40_000,
+    max_commit_chars: int = 35_000,
     anonymize: bool = False,
+    scrub_messages: bool = False,
 ) -> list[CorpusDocument]:
     """Extract chronological Git commits with patches up to an optional token budget.
 
@@ -115,11 +220,26 @@ def load_git_history(
             elif line.startswith("BODY:"):
                 body_start = idx
                 break
-        body = "\n".join(lines[body_start:])
+        body_lines = lines[body_start:]
+        # Split commit prose from diff so scrubbing never touches code hex constants
+        diff_idx = next(
+            (i for i, ln in enumerate(body_lines) if ln.startswith("diff --git ")),
+            len(body_lines),
+        )
+        msg_text = "\n".join(body_lines[:diff_idx])
+        diff_text = "\n".join(body_lines[diff_idx:])
+        clean_subject = scrub_leakage(subject) if scrub_messages else subject
+        clean_msg = scrub_leakage(msg_text) if scrub_messages else msg_text
+        if anonymize:
+            # Strip git index blob hashes on diff headers so raw git metadata cannot leak
+            diff_text = re.sub(
+                r"(?m)^index [0-9a-f]+\.\.[0-9a-f]+.*$", "index [redacted]", diff_text
+            )
+        body = f"{clean_msg}\n{diff_text}".strip()
         if len(body) > max_commit_chars:
             body = body[:max_commit_chars] + "\n... [commit diff truncated for budget]"
 
-        text = f"COMMIT {sha[:12]} | {date} | {subject}\n{body}"
+        text = f"COMMIT {sha[:12]} | {date} | {clean_subject}\n{body}"
         toks = estimate_tokens(text)
         if max_tokens is not None and used_tokens + toks > max_tokens:
             if selected_raw:

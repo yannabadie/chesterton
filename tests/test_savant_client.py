@@ -8,7 +8,7 @@ from typing import Any
 import httpx
 import pytest
 
-from contextmax_kit.savant_client import (
+from chesterton.savant_client import (
     IncompleteResponseError,
     SavantClient,
     SavantConfig,

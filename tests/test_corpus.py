@@ -5,7 +5,7 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
-from contextmax_kit.corpus import load_code_archive, load_git_history, render_corpus_text
+from chesterton.corpus import load_code_archive, load_git_history, render_corpus_text
 
 
 def test_load_git_history_chronological_and_anonymize(tmp_path: Path) -> None:

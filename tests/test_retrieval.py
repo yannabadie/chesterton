@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from contextmax_kit.corpus import CorpusDocument
-from contextmax_kit.retrieval import HybridRetriever, TfidfDenseBackend, tokenize_code
+from chesterton.corpus import CorpusDocument
+from chesterton.retrieval import HybridRetriever, TfidfDenseBackend, tokenize_code
 
 
 def test_tokenize_code_splits_snake_and_camel_case() -> None:

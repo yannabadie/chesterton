@@ -3,9 +3,9 @@ requires = ["hatchling>=1.25.0"]
 build-backend = "hatchling.build"
 
 [project]
-name = "contextmax-kit"
+name = "chesterton"
 version = "0.1.0"
-description = "Clean-room SubQ Savant 4M long-context client, caching telemetry, and honest BM25 + semantic retrieval baseline."
+description = "Full-history Git regression blame & PR review on SubQ Savant 4M, with git-follow/iterative RAG baselines and twin-archive causal proof."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.11"
@@ -26,10 +26,10 @@ dev = [
 ]
 
 [project.scripts]
-contextmax-kit = "contextmax_kit.cli:main"
+chesterton = "chesterton.cli:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/contextmax_kit"]
+packages = ["src/chesterton"]
 
 [tool.ruff]
 line-length = 100

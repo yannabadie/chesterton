@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import datetime as dt
 import fcntl
 import os
 import time
@@ -43,8 +44,28 @@ PRICE_OUTPUT_PER_MTOK = 0.50
 ReasoningEffort = Literal["low", "high", "max"]
 
 
+# Hard cutoff 14 minutes before free-preview expiry (2026-12-14T07:59:00Z = 08:59 Paris).
+# After this timestamp, live API calls require explicit ALLOW_PAID_SUBQ=1.
+FREE_PREVIEW_CUTOFF_UTC = dt.datetime(2026, 12, 14, 7, 45, 0, tzinfo=dt.UTC)
+
+
+class PaidCallBlockedError(RuntimeError):
+    """Raised when a live SubQ API call is attempted past the free cutoff without approval."""
+
+
 class IncompleteResponseError(RuntimeError):
     """Raised when Savant stops on max_tokens or returns empty visible content."""
+
+
+def _enforce_free_window_guard() -> None:
+    if os.environ.get("ALLOW_PAID_SUBQ") == "1":
+        return
+    now = dt.datetime.now(dt.UTC)
+    if now >= FREE_PREVIEW_CUTOFF_UTC:
+        raise PaidCallBlockedError(
+            f"Refused SubQ API call at {now.isoformat()} (past free cutoff "
+            f"{FREE_PREVIEW_CUTOFF_UTC.isoformat()}). Set ALLOW_PAID_SUBQ=1 after owner approval."
+        )
 
 
 @dataclass(frozen=True)
@@ -113,6 +134,8 @@ class SavantClient:
             timeout=config.timeout_s,
             max_retries=config.max_retries,
         )
+        self._is_mock_openai = openai_client is not None
+        self._is_mock_http = http_client is not None
         self._http = http_client or httpx.Client(
             base_url=config.base_url,
             headers={"Authorization": f"Bearer {config.api_key}"},
@@ -137,6 +160,8 @@ class SavantClient:
         (sent via both `prompt_cache_key` and `x-session-id`) enables ~99.9% cache hits
         on subsequent turns over a 2M-4M token context.
         """
+        if not self._is_mock_openai:
+            _enforce_free_window_guard()
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": f"{corpus_prefix}\n\n---\nQUESTION:\n{question}"},
@@ -242,6 +267,8 @@ class SavantClient:
         fail_on_truncation: bool = True,
     ) -> SavantResult:
         """Call SubQ's stateful POST /v1/responses endpoint for server-managed history."""
+        if not self._is_mock_http:
+            _enforce_free_window_guard()
         payload: dict[str, Any] = {
             "model": self.config.model,
             "input": input_text,
