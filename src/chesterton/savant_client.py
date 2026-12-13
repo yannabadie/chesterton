@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import datetime as dt
 import fcntl
+import json
 import os
 import time
 from collections.abc import Iterator
@@ -18,7 +19,98 @@ from openai import OpenAI
 DEFAULT_BASE_URL = "https://api.subq.ai/v1"
 DEFAULT_MODEL = "subq-savant-1.4"
 DEFAULT_BIG_CALL_LOCK = Path("/tmp/subq_savant_big_call.lock")
+DEFAULT_TPM_WINDOW_PATH = Path("/tmp/subq_savant_tpm_window.json")
 BIG_CALL_CHAR_THRESHOLD = 3_000_000  # ~850k+ tokens: serialize to stay under 5M concurrent cap
+ORG_SAFE_INPUT_TPM = 4_400_000  # headroom under SubQ's 5,000,000 input tokens/min org limit
+TPM_WINDOW_SECONDS = 66.0  # 60s rolling window + 6s clock/gateway skew margin
+CONSERVATIVE_CHARS_PER_TOKEN = 2.8  # conservative upper bound for pre-call token reservation
+
+
+def _load_tpm_entries(window_path: Path, now_s: float) -> list[dict[str, float | int]]:
+    if not window_path.exists():
+        return []
+    try:
+        raw = json.loads(window_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return []
+    if not isinstance(raw, list):
+        return []
+    cutoff = now_s - TPM_WINDOW_SECONDS
+    entries: list[dict[str, float | int]] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        ts = item.get("ts")
+        toks = item.get("tokens")
+        if isinstance(ts, (int, float)) and isinstance(toks, (int, float)) and ts > cutoff:
+            entries.append({"ts": float(ts), "tokens": int(toks)})
+    entries.sort(key=lambda e: float(e["ts"]))
+    return entries
+
+
+def _save_tpm_entries(window_path: Path, entries: list[dict[str, float | int]]) -> None:
+    window_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = window_path.with_suffix(window_path.suffix + ".tmp")
+    tmp.write_text(json.dumps(entries), encoding="utf-8")
+    tmp.replace(window_path)
+
+
+def _pace_big_call_tpm(
+    window_path: Path | None,
+    payload_chars: int,
+    *,
+    enforce_cutoff: bool = True,
+) -> tuple[float, int] | None:
+    """Wait until a large (>~850k token) request fits safely inside SubQ's 5M input-TPM limit.
+
+    Must be called while holding `_maybe_serialize`'s exclusive flock so concurrent local
+    processes share the rolling window file atomically.
+    """
+    if window_path is None or payload_chars < BIG_CALL_CHAR_THRESHOLD:
+        return None
+    est_tokens = max(1, int(payload_chars / CONSERVATIVE_CHARS_PER_TOKEN))
+    while True:
+        now_s = time.time()
+        entries = _load_tpm_entries(window_path, now_s)
+        used = sum(int(e["tokens"]) for e in entries)
+        if not entries or used + est_tokens <= ORG_SAFE_INPUT_TPM:
+            entries.append({"ts": now_s, "tokens": est_tokens})
+            _save_tpm_entries(window_path, entries)
+            return (now_s, est_tokens)
+        oldest_ts = float(entries[0]["ts"])
+        wait_s = max(1.0, (oldest_ts + TPM_WINDOW_SECONDS) - now_s)
+        time.sleep(wait_s)
+        if enforce_cutoff:
+            _enforce_free_window_guard()
+
+
+def _finalize_tpm_entry(
+    window_path: Path | None,
+    reservation: tuple[float, int] | None,
+    actual_prompt_tokens: int,
+) -> None:
+    """Replace the pre-call estimate with actual prompt_tokens anchored at completion time."""
+    if window_path is None or reservation is None:
+        return
+    reserved_ts, reserved_tokens = reservation
+    now_s = time.time()
+    entries = _load_tpm_entries(window_path, now_s)
+    replaced = False
+    for entry in entries:
+        if float(entry["ts"]) == reserved_ts and int(entry["tokens"]) == reserved_tokens:
+            entry["ts"] = now_s
+            entry["tokens"] = actual_prompt_tokens if actual_prompt_tokens > 0 else reserved_tokens
+            replaced = True
+            break
+    if not replaced:
+        entries.append(
+            {
+                "ts": now_s,
+                "tokens": actual_prompt_tokens if actual_prompt_tokens > 0 else reserved_tokens,
+            }
+        )
+    entries.sort(key=lambda e: float(e["ts"]))
+    _save_tpm_entries(window_path, entries)
 
 
 @contextlib.contextmanager
@@ -76,6 +168,7 @@ class SavantConfig:
     timeout_s: float = 900.0
     max_retries: int = 0
     big_call_lock: Path | None = DEFAULT_BIG_CALL_LOCK
+    tpm_window_path: Path | None = DEFAULT_TPM_WINDOW_PATH
 
     @classmethod
     def from_env(cls, *, model: str = DEFAULT_MODEL, timeout_s: float = 900.0) -> SavantConfig:
@@ -186,7 +279,7 @@ class SavantClient:
         if response_format is not None:
             kwargs["response_format"] = response_format
 
-        t0 = time.perf_counter()
+        payload_chars = len(corpus_prefix) + len(question)
         ttft_s: float | None = None
         content_parts: list[str] = []
         reasoning_parts: list[str] = []
@@ -194,36 +287,48 @@ class SavantClient:
         response_id: str | None = None
         usage: Any = None
 
-        with _maybe_serialize(self.config.big_call_lock, len(corpus_prefix) + len(question)):
+        with _maybe_serialize(self.config.big_call_lock, payload_chars):
+            tpm_reservation: tuple[float, int] | None = None
             if not self._is_mock_openai:
                 _enforce_free_window_guard()
-            stream = self._openai.chat.completions.create(**kwargs)
-            for event in stream:
-                if getattr(event, "id", None) and response_id is None:
-                    response_id = event.id
-                if getattr(event, "usage", None) is not None:
-                    usage = event.usage
-                choices = getattr(event, "choices", None) or []
-                if not choices:
-                    continue
-                choice = choices[0]
-                if getattr(choice, "finish_reason", None):
-                    finish_reason = choice.finish_reason
-                delta = getattr(choice, "delta", None)
-                if delta is None:
-                    continue
-                r_chunk = getattr(delta, "reasoning", None) or getattr(
-                    delta, "reasoning_content", None
+                tpm_reservation = _pace_big_call_tpm(
+                    self.config.tpm_window_path,
+                    payload_chars,
+                    enforce_cutoff=True,
                 )
-                if r_chunk:
-                    if ttft_s is None:
-                        ttft_s = time.perf_counter() - t0
-                    reasoning_parts.append(r_chunk)
-                c_chunk = getattr(delta, "content", None)
-                if c_chunk:
-                    if ttft_s is None:
-                        ttft_s = time.perf_counter() - t0
-                    content_parts.append(c_chunk)
+            t0 = time.perf_counter()
+            try:
+                stream = self._openai.chat.completions.create(**kwargs)
+                for event in stream:
+                    if getattr(event, "id", None) and response_id is None:
+                        response_id = event.id
+                    if getattr(event, "usage", None) is not None:
+                        usage = event.usage
+                    choices = getattr(event, "choices", None) or []
+                    if not choices:
+                        continue
+                    choice = choices[0]
+                    if getattr(choice, "finish_reason", None):
+                        finish_reason = choice.finish_reason
+                    delta = getattr(choice, "delta", None)
+                    if delta is None:
+                        continue
+                    r_chunk = getattr(delta, "reasoning", None) or getattr(
+                        delta, "reasoning_content", None
+                    )
+                    if r_chunk:
+                        if ttft_s is None:
+                            ttft_s = time.perf_counter() - t0
+                        reasoning_parts.append(r_chunk)
+                    c_chunk = getattr(delta, "content", None)
+                    if c_chunk:
+                        if ttft_s is None:
+                            ttft_s = time.perf_counter() - t0
+                        content_parts.append(c_chunk)
+            finally:
+                if tpm_reservation is not None:
+                    actual_toks = int(getattr(usage, "prompt_tokens", 0) or 0)
+                    _finalize_tpm_entry(self.config.tpm_window_path, tpm_reservation, actual_toks)
 
         total_s = time.perf_counter() - t0
         content = "".join(content_parts)

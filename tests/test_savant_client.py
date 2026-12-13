@@ -241,3 +241,67 @@ def test_responses_create_enforces_cutoff_before_http_post(
 
     assert calls["n"] >= 2
     assert calls["http_called"] is False
+
+
+def test_tpm_pacer_waits_when_exceeding_org_limit_and_updates_actual_tokens(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    window_path = tmp_path / "tpm_window.json"
+    clock = {"t": 1000.0}
+    sleeps: list[float] = []
+
+    monkeypatch.setattr(savant_client.time, "time", lambda: clock["t"])
+
+    def _fake_sleep(secs: float) -> None:
+        sleeps.append(secs)
+        clock["t"] += secs
+
+    monkeypatch.setattr(savant_client.time, "sleep", _fake_sleep)
+
+    # First 9.5M-char call (~3.39M est, 2.88M actual) proceeds without sleeping
+    r1 = savant_client._pace_big_call_tpm(window_path, 9_500_000, enforce_cutoff=False)
+    assert r1 is not None
+    assert sleeps == []
+
+    # Simulate 20s call duration, then finalize with actual 2.88M tokens
+    clock["t"] += 20.0
+    savant_client._finalize_tpm_entry(window_path, r1, 2_880_000)
+
+    # Second 9.5M-char call (2.88M + 3.39M > 4.4M) must sleep ~66s from r1 completion
+    r2 = savant_client._pace_big_call_tpm(window_path, 9_500_000, enforce_cutoff=False)
+    assert r2 is not None
+    assert len(sleeps) == 1
+    assert sleeps[0] == pytest.approx(savant_client.TPM_WINDOW_SECONDS, abs=0.5)
+
+
+def test_tpm_pacer_allows_two_medium_calls_then_paces_third(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    window_path = tmp_path / "tpm_window.json"
+    clock = {"t": 2000.0}
+    sleeps: list[float] = []
+
+    monkeypatch.setattr(savant_client.time, "time", lambda: clock["t"])
+
+    def _fake_sleep(secs: float) -> None:
+        sleeps.append(secs)
+        clock["t"] += secs
+
+    monkeypatch.setattr(savant_client.time, "sleep", _fake_sleep)
+
+    # httpx-sized call (~6.2M chars -> 2.21M est, 1.76M actual)
+    r1 = savant_client._pace_big_call_tpm(window_path, 6_200_000, enforce_cutoff=False)
+    clock["t"] += 15.0
+    savant_client._finalize_tpm_entry(window_path, r1, 1_760_000)
+
+    # Second call: 1.76M actual + 2.21M est = 3.97M <= 4.4M -> no sleep!
+    r2 = savant_client._pace_big_call_tpm(window_path, 6_200_000, enforce_cutoff=False)
+    assert sleeps == []
+    clock["t"] += 15.0
+    savant_client._finalize_tpm_entry(window_path, r2, 1_760_000)
+
+    # Third call: 3.52M actual + 2.21M est = 5.73M > 4.4M -> waits until r1 expires
+    r3 = savant_client._pace_big_call_tpm(window_path, 6_200_000, enforce_cutoff=False)
+    assert r3 is not None
+    assert len(sleeps) == 1
+    assert sleeps[0] == pytest.approx(savant_client.TPM_WINDOW_SECONDS - 15.0, abs=0.5)
