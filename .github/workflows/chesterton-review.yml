@@ -52,15 +52,16 @@ jobs:
         env:
           SUBQ_API_KEY: ${{ secrets.SUBQ_API_KEY }}
           ALLOW_PAID_SUBQ: "1"
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
         run: |
-          BASE_SHA="${{ github.event.pull_request.base.sha }}"
-          HEAD_SHA="${{ github.event.pull_request.head.sha }}"
           CACHE_KEY="chesterton-${GITHUB_REPOSITORY//\//-}-${BASE_SHA:0:12}"
           uv run chesterton review \
             --repo . \
             --ref "$BASE_SHA" \
             --pr-range "${BASE_SHA}..${HEAD_SHA}" \
-            --pr-description "${{ github.event.pull_request.title }}" \
+            --pr-description "$PR_TITLE" \
             --cache-key "$CACHE_KEY" \
             --out review_result.json
           uv run python scripts/format_pr_comment.py review_result.json --out review_comment.md

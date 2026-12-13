@@ -23,8 +23,7 @@ sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
 from replay_all import replay_all  # noqa: E402
 
-# Colorblind-safe editorial palette
-C_A = "#059669"  # Emerald — Arm A (4M Cached)
+C_A = "#059669"  # Emerald — Arm A (Cached Full Read)
 C_C = "#2563EB"  # Royal Blue — Arm C (128k 8-Turn Agent)
 C_B = "#D97706"  # Amber — Arm B (128k Hybrid RAG)
 C_HEAD = "#64748B"  # Slate — Arm HEAD (No History)
@@ -62,15 +61,18 @@ def _chart1_review_frontier(data: dict[str, Any], out_path: Path) -> None:
     rr = data["review"]
     ps = rr["pair_scoring"]["all_pairs"]["per_arm"]
     arms = rr["arms"]
+    rtok = data["measured_tokens"]["review"]
+    hx_m = rtok["A"]["by_repo_mean_tokens"]["httpx"] / 1_000_000
+    u3_m = rtok["A"]["by_repo_mean_tokens"]["urllib3"] / 1_000_000
 
     fig, (ax1, ax2) = plt.subplots(
-        1, 2, figsize=(13.6, 6.0), gridspec_kw={"width_ratios": [1.15, 1.0]}
+        1, 2, figsize=(13.8, 6.1), gridspec_kw={"width_ratios": [1.15, 1.0]}
     )
     fig.subplots_adjust(top=0.80, bottom=0.19, left=0.145, right=0.97, wspace=0.28)
 
     fig.suptitle(
-        "Controlled PR Review: Full-History 4M Cache vs 128k Agent & RAG",
-        fontsize=15.5,
+        "Controlled Synthetic PR Review: Cached Full-History vs 128k Agent & RAG",
+        fontsize=15.0,
         fontweight="bold",
         y=0.95,
         color=C_TEXT,
@@ -78,19 +80,19 @@ def _chart1_review_frontier(data: dict[str, Any], out_path: Path) -> None:
     fig.text(
         0.5,
         0.885,
-        "12 paired PRs (12 regressions + 12 clean controls) on httpx (1.76M) & urllib3 (2.88M) · "
-        "Pre-registered verdict: PARITY (A 12/12 vs C 11/12, p = 1.0, 0 FP)",
+        f"12 synthetic PR pairs (24 author-built diffs, pytest-verified) on httpx ({hx_m:.2f}M) & "
+        f"urllib3 ({u3_m:.2f}M measured) · Verdict: PARITY (A 12/12 vs C 11/12, p = 1.0)",
         ha="center",
-        fontsize=10.2,
+        fontsize=9.8,
         color=C_MUTED,
     )
 
     order = ["HEAD", "B", "C", "A"]
     labels = [
-        "HEAD Only\n(No history)",
-        "Arm B\n(git-follow +\nFastEmbed 128k)",
-        "Arm C\n(8-turn 128k\ntool agent)",
-        "Arm A\n(Savant 4M\n1-shot cache)",
+        "HEAD Only\n(9.8k tok · no hist)",
+        "Arm B\n(122k tok · RAG)",
+        "Arm C\n(56k tok · 8-turn)",
+        "Arm A\n(2.24M tok · cache)",
     ]
     colors = [C_HEAD, C_B, C_C, C_A]
     wins = [ps[a]["pair_wins"] for a in order]
@@ -100,9 +102,9 @@ def _chart1_review_frontier(data: dict[str, Any], out_path: Path) -> None:
     bars = ax1.barh(y, wins, color=colors, height=0.58, edgecolor="none", zorder=3)
     ax1.set_yticks(y)
     ax1.set_yticklabels(labels, fontweight="normal")
-    ax1.set_xlim(0, 14.8)
+    ax1.set_xlim(0, 15.2)
     ax1.set_xticks([0, 3, 6, 9, 12])
-    ax1.set_xlabel("Paired PR Wins (out of 12 pairs — must flag regression & clear clean PR)")
+    ax1.set_xlabel("Paired PR Wins (out of 12 synthetic pairs — flag regression & clear clean PR)")
     ax1.set_title("Accuracy & False-Positive Control", loc="left", pad=10)
     ax1.grid(axis="x", color=C_GRID, linestyle="--", linewidth=0.8, zorder=0)
     ax1.spines["top"].set_visible(False)
@@ -125,68 +127,63 @@ def _chart1_review_frontier(data: dict[str, Any], out_path: Path) -> None:
             color=C_A if arm == "A" else C_TEXT,
         )
 
-    # Panel 2: Operational simplicity (Warm Median Latency & Tool Calls)
+    # Panel 2: Comparable All-24-PR Median Latency (same denominator across all arms)
     comp_arms = ["A", "C", "B"]
     comp_labels = [
-        "Arm A\n4M Cached\n(1 call, 0 tools)",
+        "Arm A\nCached Full Read\n(0 tools · 0 index)",
         "Arm C\n128k Agent\n(9.1 tools/PR)",
-        "Arm B\n128k RAG\n(0% cache, 1 FP)",
+        "Arm B\n128k RAG\n(0% cache · 1 FP)",
     ]
     comp_colors = [C_A, C_C, C_B]
-    warm_meds = [
-        arms["A"]["warm_latency_s"]["median"],
-        arms["C"]["warm_latency_s"]["median"],
-        arms["B"]["latency_s"]["median"],
-    ]
-    costs = [
-        arms["A"]["warm_cost_usd_per_pr"],
-        arms["C"]["warm_cost_usd_per_pr"],
-        arms["B"]["estimated_cost_usd_per_pr"],
-    ]
-    tools = [
-        arms["A"]["tool_calls_mean"],
-        arms["C"]["tool_calls_mean"],
-        arms["B"]["tool_calls_mean"],
-    ]
+    all_meds = [arms[a]["latency_s"]["median"] for a in comp_arms]
 
     x = np.arange(len(comp_arms))
-    bars2 = ax2.bar(x, warm_meds, width=0.52, color=comp_colors, zorder=3)
+    bars2 = ax2.bar(x, all_meds, width=0.52, color=comp_colors, zorder=3)
     ax2.set_xticks(x)
     ax2.set_xticklabels(comp_labels)
-    ax2.set_ylim(0, max(warm_meds) * 1.32)
-    ax2.set_ylabel("Warm Median Latency (seconds / PR)")
-    ax2.set_title("Warm Speed, Cost & Harness Overhead", loc="left", pad=10)
+    ax2.set_ylim(0, max(all_meds) * 1.48)
+    ax2.set_ylabel("Comparable All-24-PR Median Latency (seconds)")
+    ax2.set_title("Comparable Speed (All 24 PRs) & Cost", loc="left", pad=10)
     ax2.grid(axis="y", color=C_GRID, linestyle="--", linewidth=0.8, zorder=0)
     ax2.spines["top"].set_visible(False)
     ax2.spines["right"].set_visible(False)
 
-    for bar, lat, cost, tc, arm in zip(bars2, warm_meds, costs, tools, comp_arms, strict=True):
-        label_lines = f"{lat:.1f}s\n${cost:.3f}/PR"
-        if arm == "A":
-            label_lines += f"\n{arms['A']['warm_cache_hit_rate'] * 100:.1f}% warm hit"
-        elif arm == "C":
-            label_lines += f"\n{tc:.1f} tools"
-        else:
-            label_lines += "\nmax 506s"
+    a_warm_med = arms["A"]["warm_latency_s"]["median"]
+    a_warm_cost = arms["A"]["warm_cost_usd_per_pr"]
+    a_all_cost = arms["A"]["estimated_cost_usd_per_pr"]
+    c_all_cost = arms["C"]["estimated_cost_usd_per_pr"]
+    b_all_cost = arms["B"]["estimated_cost_usd_per_pr"]
+    c_tools = arms["C"]["tool_calls_mean"]
+
+    notes = [
+        (
+            f"{all_meds[0]:.1f}s all 24\n({a_warm_med:.1f}s warm)\n"
+            f"${a_warm_cost:.3f} warm\n(${a_all_cost:.3f} all)"
+        ),
+        f"{all_meds[1]:.1f}s all 24\n${c_all_cost:.4f}/PR\n{c_tools:.1f} tools/PR",
+        f"{all_meds[2]:.1f}s all 24\n${b_all_cost:.3f}/PR\nmax 506s · 1 FP",
+    ]
+    for bar, note, arm in zip(bars2, notes, comp_arms, strict=True):
         ax2.text(
             bar.get_x() + bar.get_width() / 2,
-            bar.get_height() + 1.8,
-            label_lines,
+            bar.get_height() + 1.4,
+            note,
             ha="center",
             va="bottom",
-            fontsize=9.3,
+            fontsize=8.9,
             fontweight="bold" if arm == "A" else "normal",
             color=C_A if arm == "A" else C_TEXT,
         )
 
     fig.text(
         0.5,
-        0.035,
+        0.032,
         'Pre-registered PARITY verdict: "A tool-using agent matched the full read; '
         'one cached call gives the same answers with no index and no tool loop."\n'
-        "Source: receipts/review_12pairs_frozen.jsonl (reproducible offline via `make replay`).",
+        "Comparable medians across all 24 PRs (Arm A cold load median 111.7s, warm 35.8s). "
+        "Source: receipts/review_12pairs_frozen.jsonl (`make replay`).",
         ha="center",
-        fontsize=8.8,
+        fontsize=8.6,
         style="italic",
         color=C_MUTED,
     )
@@ -199,10 +196,22 @@ def _chart2_three_benchmarks(data: dict[str, Any], out_path: Path) -> None:
     rr = data["review"]
     lr = data["lineage"]
     pg = data["pilot_g1_blame"]
+    rtok = data["measured_tokens"]["review"]["A"]["by_repo_mean_tokens"]
+    hx_m = rtok["httpx"] / 1_000_000
+    u3_m = rtok["urllib3"] / 1_000_000
 
-    # Compute urllib3-only lineage exact rates dynamically
-    u3_exact = {}
+    hx_exact: dict[str, float] = {}
+    u3_exact: dict[str, float] = {}
     for arm in ("A", "B", "C"):
+        hx_exact[arm] = (
+            sum(
+                1
+                for qid, qd in lr["by_question"].items()
+                if qid.startswith("httpx") and qd[arm]["exact_match"]
+            )
+            / 6.0
+            * 100.0
+        )
         u3_exact[arm] = (
             sum(
                 1
@@ -214,45 +223,49 @@ def _chart2_three_benchmarks(data: dict[str, Any], out_path: Path) -> None:
         )
 
     categories = [
-        "PR Review\n(12 pairs · Pair Win)",
-        "Lineage All\n(12 Q · Exact Set)",
-        "Lineage urllib3\n(2.88M · 6 Q Exact)",
-        "Blame Pilot G1\n(12 Django/curl · R1)",
+        "Synthetic Review\n(12 pairs · Win)",
+        "Lineage All\n(12 Q · Exact)",
+        f"Lineage httpx\n({hx_m:.2f}M · post-hoc)",
+        f"Lineage urllib3\n({u3_m:.2f}M · post-hoc)",
+        "Blame Pilot G1\n(12 Django/curl)",
     ]
     vals_a = [
         rr["pair_scoring"]["all_pairs"]["per_arm"]["A"]["pair_win_rate"] * 100.0,
         lr["arms"]["A"]["exact_match_rate"] * 100.0,
+        hx_exact["A"],
         u3_exact["A"],
         pg["arms"]["A"]["rank1_rate"] * 100.0,
     ]
     vals_c = [
         rr["pair_scoring"]["all_pairs"]["per_arm"]["C"]["pair_win_rate"] * 100.0,
         lr["arms"]["C"]["exact_match_rate"] * 100.0,
+        hx_exact["C"],
         u3_exact["C"],
         pg["arms"]["C"]["rank1_rate"] * 100.0,
     ]
     vals_b = [
         rr["pair_scoring"]["all_pairs"]["per_arm"]["B"]["pair_win_rate"] * 100.0,
         lr["arms"]["B"]["exact_match_rate"] * 100.0,
+        hx_exact["B"],
         u3_exact["B"],
         pg["arms"]["B"]["rank1_rate"] * 100.0,
     ]
 
-    fig, ax = plt.subplots(figsize=(12.6, 5.9))
-    fig.subplots_adjust(top=0.80, bottom=0.20, left=0.07, right=0.97)
+    fig, ax = plt.subplots(figsize=(13.6, 6.0))
+    fig.subplots_adjust(top=0.80, bottom=0.20, left=0.065, right=0.975)
 
     x = np.arange(len(categories))
-    w = 0.24
+    w = 0.25
     b1 = ax.bar(
         x - w,
         vals_a,
         width=w,
-        label="Arm A · Savant 4M 1-Shot Cache (0 tools)",
+        label="Arm A · Cached Full Read (1.7-3.5M · 0 tools)",
         color=C_A,
         zorder=3,
     )
     b2 = ax.bar(
-        x, vals_c, width=w, label="Arm C · 128k 8-Turn Tool Agent (9–19 tools)", color=C_C, zorder=3
+        x, vals_c, width=w, label="Arm C · 128k 8-Turn Tool Agent (9-19 tools)", color=C_C, zorder=3
     )
     b3 = ax.bar(
         x + w, vals_b, width=w, label="Arm B · 128k git-follow + FastEmbed RAG", color=C_B, zorder=3
@@ -267,7 +280,7 @@ def _chart2_three_benchmarks(data: dict[str, Any], out_path: Path) -> None:
                 f"{h:.0f}%",
                 ha="center",
                 va="bottom",
-                fontsize=9.3,
+                fontsize=9.0,
                 fontweight="bold" if col == C_A else "normal",
                 color=col if col == C_A else C_TEXT,
             )
@@ -284,24 +297,24 @@ def _chart2_three_benchmarks(data: dict[str, Any], out_path: Path) -> None:
         bbox_to_anchor=(0.5, 1.13),
         ncol=3,
         frameon=False,
-        fontsize=9.8,
+        fontsize=9.5,
     )
 
     fig.suptitle(
-        "Empirical 4M vs 128k Frontier Across All 3 Benchmarks (172 Keyless Receipts)",
-        fontsize=15.0,
+        "Empirical Full-History vs 128k Frontier Across All 3 Benchmarks (172 Valid Receipts)",
+        fontsize=14.8,
         fontweight="bold",
         y=0.955,
     )
     fig.text(
         0.5,
-        0.035,
-        "Honest PARITY boundary: Arm A leads or ties every benchmark with 0 tools "
-        "(12/12 review, 0.895 macro F1 lineage, 5/6 on urllib3 2.88M, django-011 rrf=248),\n"
-        "while well-built 128k baselines remain competitive. Withdrawals: twin-archive scene "
-        "(0/12 admitted under FastEmbed) & httpx 0.21.2 (0/4 hit). Source: `make replay`.",
+        0.032,
+        "Honest PARITY boundary: Arm B beats Arm A on httpx lineage (3/6 vs 1/6, post-hoc), while "
+        "Arm A leads urllib3 lineage (5/6 vs 3/6 B, 2/6 C) and synthetic review (12/12, 0 FP).\n"
+        "Pilot G1 stopped at 12 pairs (48 remaining & Arm A' not run). Withdrawals: twins (0/12 "
+        "admitted) & httpx 0.21.2 (0/4 hit). Source: `make replay`.",
         ha="center",
-        fontsize=8.6,
+        fontsize=8.5,
         color=C_MUTED,
     )
 
@@ -310,7 +323,7 @@ def _chart2_three_benchmarks(data: dict[str, Any], out_path: Path) -> None:
     plt.close(fig)
 
 
-def _chart3_cache_economics(receipts_dir: Path, out_path: Path) -> None:
+def _chart3_cache_economics(data: dict[str, Any], receipts_dir: Path, out_path: Path) -> None:
     rows = [
         json.loads(line)
         for line in (receipts_dir / "review_12pairs_frozen.jsonl")
@@ -321,7 +334,6 @@ def _chart3_cache_economics(receipts_dir: Path, out_path: Path) -> None:
     arm_a_ok = [r for r in rows if r.get("arm") == "A" and r.get("error") is None]
     arm_c_ok = [r for r in rows if r.get("arm") == "C" and r.get("error") is None]
 
-    # Deduplicate by pr_id keeping first valid receipt
     seen: set[str] = set()
     a_dedup: list[dict[str, Any]] = []
     for r in arm_a_ok:
@@ -338,29 +350,32 @@ def _chart3_cache_economics(receipts_dir: Path, out_path: Path) -> None:
     for slug in by_repo:
         by_repo[slug].sort(key=lambda r: int(r.get("repo_call_index", 99)))
 
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13.0, 5.5))
-    fig.subplots_adjust(top=0.80, bottom=0.17, left=0.07, right=0.97, wspace=0.25)
+    rtok = data["measured_tokens"]["review"]["A"]["by_repo_mean_tokens"]
+    hx_m = rtok["httpx"] / 1_000_000
+    u3_m = rtok["urllib3"] / 1_000_000
+
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13.2, 5.6))
+    fig.subplots_adjust(top=0.80, bottom=0.18, left=0.07, right=0.97, wspace=0.25)
 
     fig.suptitle(
-        "SubQ Savant 1.4 Prefix Cache Economics: One Cold Read, $0.03 Warm PR Reviews",
-        fontsize=15.0,
+        "SubQ Savant 1.4 Prefix Cache Economics: One Cold Load, ~$0.03 Warm PR Reviews",
+        fontsize=14.8,
         fontweight="bold",
         y=0.95,
     )
     fig.text(
         0.5,
         0.885,
-        "Measured across 24 live Arm A review calls (httpx 1.76M & urllib3 2.88M) "
-        "using prompt_cache_key + x-session-id",
+        f"Measured across all 24 Arm A review calls (httpx {hx_m:.2f}M & urllib3 {u3_m:.2f}M "
+        "measured tokens) using prompt_cache_key + x-session-id",
         ha="center",
-        fontsize=10.2,
+        fontsize=9.9,
         color=C_MUTED,
     )
 
-    # Panel 1: Cost per PR (Cold vs Warm)
     for slug, col, marker, tok_lbl in (
-        ("httpx", "#0EA5E9", "o", "httpx (1.76M tokens)"),
-        ("urllib3", C_A, "s", "urllib3 (2.88M tokens)"),
+        ("httpx", "#0EA5E9", "o", f"httpx ({hx_m:.2f}M measured)"),
+        ("urllib3", C_A, "s", f"urllib3 ({u3_m:.2f}M measured)"),
     ):
         recs = by_repo[slug]
         xs = [i + 1 for i in range(len(recs))]
@@ -369,9 +384,16 @@ def _chart3_cache_economics(receipts_dir: Path, out_path: Path) -> None:
             xs, ys, marker=marker, linewidth=2.2, markersize=6.5, color=col, label=tok_lbl, zorder=3
         )
 
-    ax1.axhline(0.031, color=C_MUTED, linestyle=":", linewidth=1.2, zorder=2)
+    warm_mean = float(data["review"]["arms"]["A"]["warm_cost_usd_per_pr"])
+    ax1.axhline(warm_mean, color=C_MUTED, linestyle=":", linewidth=1.2, zorder=2)
     ax1.text(
-        12.2, 0.036, "Warm mean\n$0.031/PR", ha="right", va="bottom", fontsize=9.0, color=C_MUTED
+        12.2,
+        warm_mean + 0.006,
+        f"Warm mean\n${warm_mean:.3f}/PR",
+        ha="right",
+        va="bottom",
+        fontsize=8.8,
+        color=C_MUTED,
     )
     ax1.set_xticks(range(1, 13))
     ax1.set_xlabel("Sequential PR Call Index on Same Repository Prefix")
@@ -381,22 +403,20 @@ def _chart3_cache_economics(receipts_dir: Path, out_path: Path) -> None:
     ax1.grid(color=C_GRID, linestyle="--", linewidth=0.8, zorder=0)
     ax1.spines["top"].set_visible(False)
     ax1.spines["right"].set_visible(False)
-    ax1.legend(loc="upper right", frameon=True, facecolor=C_BG, edgecolor=C_GRID, fontsize=9.5)
+    ax1.legend(loc="upper right", frameon=True, facecolor=C_BG, edgecolor=C_GRID, fontsize=9.3)
 
-    # Panel 2: Latency distribution comparison (Arm A Warm vs Arm C Iterative)
-    a_warm_lats = [
-        float(r["total_s"])
-        for slug in ("httpx", "urllib3")
-        for r in by_repo[slug]
-        if float(r.get("cache_hit_rate") or 0.0) >= 0.9
-    ]
-    c_lats = [float(r["total_s"]) for r in arm_c_ok]
+    # Panel 2: Comparable all-24-PR distributions (n=24 vs n=24!)
+    a_all_lats = [float(r["total_s"]) for r in a_dedup]
+    c_all_lats = [float(r["total_s"]) for r in arm_c_ok]
+    a_med = float(np.median(a_all_lats))
+    c_med = float(np.median(c_all_lats))
+    a_warm_med = float(data["review"]["arms"]["A"]["warm_latency_s"]["median"])
 
     bp = ax2.boxplot(
-        [a_warm_lats, c_lats],
+        [a_all_lats, c_all_lats],
         tick_labels=[
-            f"Arm A (4M Warm)\nn={len(a_warm_lats)} · 0 tools",
-            f"Arm C (128k Agent)\nn={len(c_lats)} · 9.1 tools",
+            f"Arm A (All 24 PRs)\nn={len(a_all_lats)} · 0 tools",
+            f"Arm C (All 24 PRs)\nn={len(c_all_lats)} · 9.1 tools",
         ],
         patch_artist=True,
         widths=0.45,
@@ -410,39 +430,39 @@ def _chart3_cache_economics(receipts_dir: Path, out_path: Path) -> None:
         patch.set_alpha(0.72)
 
     ax2.annotate(
-        f"Median {np.median(a_warm_lats):.1f}s\n(no tool loop)",
-        xy=(1, float(np.median(a_warm_lats))),
-        xytext=(1.32, float(np.median(a_warm_lats)) + 25),
-        fontsize=9.2,
+        f"Median {a_med:.1f}s (all 24)\n{a_warm_med:.1f}s once warm",
+        xy=(1, a_med),
+        xytext=(0.56, 195),
+        fontsize=9.0,
         fontweight="bold",
         color=C_A,
         arrowprops={"arrowstyle": "->", "color": C_A, "lw": 1.2},
     )
     ax2.annotate(
-        f"Median {np.median(c_lats):.1f}s\n(max {max(c_lats):.0f}s)",
-        xy=(2, float(np.median(c_lats))),
-        xytext=(1.42, float(np.median(c_lats)) + 85),
-        fontsize=9.2,
+        f"Median {c_med:.1f}s (all 24)\nmax {max(c_all_lats):.0f}s",
+        xy=(2, c_med),
+        xytext=(1.36, c_med + 108),
+        fontsize=9.0,
         fontweight="bold",
         color=C_C,
         arrowprops={"arrowstyle": "->", "color": C_C, "lw": 1.2},
     )
     ax2.set_ylabel("End-to-End PR Review Latency (seconds)")
-    ax2.set_title("Latency Distribution: 1 Cached Call vs 8-Turn Loop", loc="left", pad=10)
-    ax2.set_ylim(0, max(c_lats) * 1.15)
+    ax2.set_title("Comparable All-24-PR Latency: 1 Call vs 8-Turn Loop", loc="left", pad=10)
+    ax2.set_ylim(0, max(c_all_lats) * 1.15)
     ax2.grid(axis="y", color=C_GRID, linestyle="--", linewidth=0.8, zorder=0)
     ax2.spines["top"].set_visible(False)
     ax2.spines["right"].set_visible(False)
 
     fig.text(
         0.5,
-        0.03,
-        "Note: On httpx (1.76M), Call 1 & Call 2 (after a >1h resume gap) warm the prefix "
-        "($0.17), then Calls 3–12 hit 99.98% cache ($0.017–$0.022/PR).\n"
-        "On urllib3 (2.88M), Call 1 warms ($0.28) and Calls 2–12 hit 99.99% cache "
-        "($0.029–$0.036/PR). Right panel shows steady warm calls (hit >= 90%, n=21).",
+        0.028,
+        "Note: On httpx (1.69M), Call 1 & Call 2 (after >1h resume gap) warm the prefix ($0.17), "
+        "then Calls 3-12 hit 99.98% cache ($0.017-$0.022/PR).\n"
+        "On urllib3 (2.80M), Call 1 warms ($0.28) and Calls 2-12 hit 99.99% cache "
+        "($0.029-$0.036/PR). Right panel compares ALL 24 PRs for both arms.",
         ha="center",
-        fontsize=8.6,
+        fontsize=8.5,
         color=C_MUTED,
     )
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -458,8 +478,8 @@ def main() -> int:
 
     _chart1_review_frontier(data, charts_dir / "01_review_frontier.png")
     _chart2_three_benchmarks(data, charts_dir / "02_three_benchmarks_boundary.png")
-    _chart3_cache_economics(receipts_dir, charts_dir / "03_prefix_cache_economics.png")
-    print(f"Generated 3 publication-grade 300 DPI charts in {charts_dir}")
+    _chart3_cache_economics(data, receipts_dir, charts_dir / "03_prefix_cache_economics.png")
+    print(f"Generated 3 corrected 300 DPI charts in {charts_dir}")
     return 0
 
 
