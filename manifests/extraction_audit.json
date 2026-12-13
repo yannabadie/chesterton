@@ -1,0 +1,164 @@
+{
+  "schema_version": "1.0",
+  "generated_at": "2026-12-13T16:59:22.519255+00:00",
+  "elapsed_seconds": 2032.04,
+  "parameters": {
+    "target_total": 60,
+    "target_django": 40,
+    "target_curl": 20,
+    "min_year": 2022,
+    "chars_per_token": 3.55,
+    "max_total_tokens": 3850000,
+    "django_min_total_tokens": 2500000,
+    "retrieval_backend": "fastembed:BAAI/bge-small-en-v1.5"
+  },
+  "funnel": {
+    "total_scanned": 235,
+    "total_accepted": 60,
+    "total_rejected": 175,
+    "django": {
+      "scanned": 170,
+      "accepted": 44,
+      "rejected_total": 126,
+      "rejections_by_reason": {
+        "bad_sha_not_in_pathspecs": 3,
+        "bad_sha_outside_window": 4,
+        "bad_sha_unresolvable": 1,
+        "duplicate_bad_sha": 16,
+        "fetch_failed": 33,
+        "fix_sha_not_in_pathspecs": 4,
+        "leak_bad_commit_ticket": 9,
+        "leak_bad_sha": 36,
+        "leak_phrase:bisect": 1,
+        "leak_phrase:regression_from": 3,
+        "leak_phrase:regression_in": 3,
+        "no_issue_or_ticket_ref": 1,
+        "ticket_matches_bad_commit_ticket": 12
+      }
+    },
+    "curl": {
+      "scanned": 65,
+      "accepted": 16,
+      "rejected_total": 49,
+      "rejections_by_reason": {
+        "bad_sha_not_in_pathspecs": 10,
+        "bad_sha_unresolvable": 1,
+        "fix_sha_not_in_pathspecs": 6,
+        "leak_bad_commit_ticket": 2,
+        "leak_bad_sha": 8,
+        "no_issue_or_ticket_ref": 2,
+        "pr_only_no_github_issue": 20
+      }
+    }
+  },
+  "accepted_breakdown": {
+    "by_repo": {
+      "curl/curl": 16,
+      "django/django": 44
+    },
+    "by_year": {
+      "2026": 5,
+      "2025": 19,
+      "2024": 22,
+      "2023": 13,
+      "2022": 1
+    },
+    "by_repo_and_year": {
+      "django": {
+        "2026": 4,
+        "2025": 17,
+        "2024": 16,
+        "2023": 7
+      },
+      "curl": {
+        "2026": 1,
+        "2025": 2,
+        "2024": 6,
+        "2023": 6,
+        "2022": 1
+      }
+    }
+  },
+  "retrieval_strata": {
+    "overall": {
+      "<=10": 45,
+      "11-50": 10,
+      ">50": 5
+    },
+    "by_repo": {
+      "django": {
+        "<=10": 35,
+        "11-50": 6,
+        ">50": 3
+      },
+      "curl": {
+        "<=10": 10,
+        "11-50": 4,
+        ">50": 2
+      }
+    },
+    "rrf_rank_summary": {
+      "min": 1,
+      "median": 3.5,
+      "max": 248
+    },
+    "bm25_rank_summary": {
+      "min": 1,
+      "median": 4.0,
+      "max": 654
+    },
+    "dense_rank_summary": {
+      "min": 1,
+      "median": 6.5,
+      "max": 237
+    }
+  },
+  "pilot_g1": {
+    "count": 12,
+    "pair_ids": [
+      "curl-001",
+      "curl-002",
+      "curl-003",
+      "curl-011",
+      "django-001",
+      "django-002",
+      "django-003",
+      "django-004",
+      "django-005",
+      "django-006",
+      "django-007",
+      "django-011"
+    ],
+    "by_repo": {
+      "curl": 4,
+      "django": 8
+    },
+    "by_year": {
+      "2026": 5,
+      "2025": 6,
+      "2023": 1
+    },
+    "by_stratum": {
+      "<=10": 6,
+      "11-50": 2,
+      ">50": 4
+    }
+  },
+  "token_stats": {
+    "overall": {
+      "min": 1725469,
+      "median": 2979572,
+      "max": 3849986
+    },
+    "django": {
+      "min": 2967051,
+      "median": 2984387,
+      "max": 3244499
+    },
+    "curl": {
+      "min": 1725469,
+      "median": 2040735,
+      "max": 3849986
+    }
+  }
+}
