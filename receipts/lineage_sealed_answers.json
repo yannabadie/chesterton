@@ -1,0 +1,1066 @@
+{
+  "benchmark": "chesterton_lineage",
+  "version": "1.0",
+  "note": "SEALED GROUND TRUTH (gitignored). Never expose to model prompts.",
+  "total_questions": 12,
+  "answers": {
+    "httpx-lin-01": {
+      "question_id": "httpx-lin-01",
+      "repo_slug": "httpx",
+      "base_ref": "e347fb5e93b91f7cf63a575f595f33db8d90fe20",
+      "criterion_id": "no_proxy_prod_lines",
+      "criterion_summary": "All commits with a `+`/`-` diff line under `httpx/` matching whole word `NO_PROXY` or `no_proxy` (spans `httpx/utils.py` -> `httpx/_utils.py`, 2019-2023).",
+      "line_regex": "\\bNO_PROXY\\b|\\bno_proxy\\b",
+      "prod_prefixes": [
+        "httpx/"
+      ],
+      "commit_ids": [
+        "c00329",
+        "c00586",
+        "c00891"
+      ],
+      "commit_count": 3,
+      "min_commit_gap": 257,
+      "date_range": [
+        "2019-10-17",
+        "2023-04-19"
+      ],
+      "year_span": 4,
+      "touched_prod_files": [
+        "httpx/_utils.py",
+        "httpx/utils.py"
+      ],
+      "truncation_verified_equal": true,
+      "case_insensitive_extra_count": 0,
+      "commits": [
+        {
+          "doc_id": "c00329",
+          "date": "2019-10-17",
+          "subject": "Add logic for determining if a URL should be proxied (#[redacted])",
+          "files": [
+            "httpx/utils.py"
+          ],
+          "matched_lines": [
+            "+    no_proxy = getproxies().get(\"no\")",
+            "+    if not no_proxy:",
+            "+    no_proxy_list = [host.strip() for host in no_proxy.split(\",\")]"
+          ]
+        },
+        {
+          "doc_id": "c00586",
+          "date": "2020-08-02",
+          "subject": "Cleaner no proxy support (#[redacted])",
+          "files": [
+            "httpx/_utils.py"
+          ],
+          "matched_lines": [
+            "-    no_proxy = getproxies().get(\"no\")",
+            "-    if not no_proxy:",
+            "-    no_proxy_list = [host.strip() for host in no_proxy.split(\",\")]",
+            "+        # on how names in `NO_PROXY` are handled."
+          ]
+        },
+        {
+          "doc_id": "c00891",
+          "date": "2023-04-19",
+          "subject": "fix: NO_PROXY should support IPv4, IPv6 and localhost (#[redacted])",
+          "files": [
+            "httpx/_utils.py"
+          ],
+          "matched_lines": [
+            "+            # NO_PROXY can include domains, IPv6, IPv4 addresses and \"localhost\"",
+            "+            #   NO_PROXY=example.com,::1,localhost,192.168.0.0/16"
+          ]
+        }
+      ]
+    },
+    "httpx-lin-02": {
+      "question_id": "httpx-lin-02",
+      "repo_slug": "httpx",
+      "base_ref": "e347fb5e93b91f7cf63a575f595f33db8d90fe20",
+      "criterion_id": "netrc_auth_prod_lines",
+      "criterion_summary": "All commits with a `+`/`-` diff line under `httpx/` matching exact identifier `NetRCAuth` across `httpx/_auth.py` and `httpx/__init__.py` (2023-2025).",
+      "line_regex": "\\bNetRCAuth\\b",
+      "prod_prefixes": [
+        "httpx/"
+      ],
+      "commit_ids": [
+        "c00874",
+        "c00917",
+        "c00946",
+        "c00995"
+      ],
+      "commit_count": 4,
+      "min_commit_gap": 29,
+      "date_range": [
+        "2023-01-12",
+        "2025-12-10"
+      ],
+      "year_span": 2,
+      "touched_prod_files": [
+        "httpx/__init__.py",
+        "httpx/_auth.py"
+      ],
+      "truncation_verified_equal": true,
+      "case_insensitive_extra_count": 0,
+      "commits": [
+        {
+          "doc_id": "c00874",
+          "date": "2023-01-12",
+          "subject": "Add `NetRCAuth()` class. (#[redacted])",
+          "files": [
+            "httpx/__init__.py",
+            "httpx/_auth.py"
+          ],
+          "matched_lines": [
+            "+from ._auth import Auth, BasicAuth, DigestAuth, NetRCAuth",
+            "+    \"NetRCAuth\",",
+            "+class NetRCAuth(Auth):"
+          ]
+        },
+        {
+          "doc_id": "c00917",
+          "date": "2023-10-30",
+          "subject": "Lazily import 'netrc' module (#[redacted])",
+          "files": [
+            "httpx/_auth.py"
+          ],
+          "matched_lines": [
+            "+        # There's no need for us to load this module unless 'NetRCAuth' is being used."
+          ]
+        },
+        {
+          "doc_id": "c00946",
+          "date": "2024-02-23",
+          "subject": "Define and expose the API from the same place (#[redacted])",
+          "files": [
+            "httpx/__init__.py",
+            "httpx/_auth.py"
+          ],
+          "matched_lines": [
+            "-from ._auth import Auth, BasicAuth, DigestAuth, NetRCAuth",
+            "+__all__ = [\"Auth\", \"BasicAuth\", \"DigestAuth\", \"NetRCAuth\"]"
+          ]
+        },
+        {
+          "doc_id": "c00995",
+          "date": "2025-12-10",
+          "subject": "Expose `FunctionAuth` in `__all__` (#[redacted])",
+          "files": [
+            "httpx/_auth.py"
+          ],
+          "matched_lines": [
+            "-__all__ = [\"Auth\", \"BasicAuth\", \"DigestAuth\", \"NetRCAuth\"]",
+            "+__all__ = [\"Auth\", \"BasicAuth\", \"DigestAuth\", \"FunctionAuth\", \"NetRCAuth\"]"
+          ]
+        }
+      ]
+    },
+    "httpx-lin-03": {
+      "question_id": "httpx-lin-03",
+      "repo_slug": "httpx",
+      "base_ref": "e347fb5e93b91f7cf63a575f595f33db8d90fe20",
+      "criterion_id": "function_auth_prod_lines",
+      "criterion_summary": "All commits with a `+`/`-` diff line under `httpx/` matching exact identifier `FunctionAuth` across 5 paths including `auth.py`->`_auth.py` and `client.py`->`_client.py` (2019-2025).",
+      "line_regex": "\\bFunctionAuth\\b",
+      "prod_prefixes": [
+        "httpx/"
+      ],
+      "commit_ids": [
+        "c00413",
+        "c00474",
+        "c00499",
+        "c00616",
+        "c00995"
+      ],
+      "commit_count": 5,
+      "min_commit_gap": 25,
+      "date_range": [
+        "2019-12-18",
+        "2025-12-10"
+      ],
+      "year_span": 6,
+      "touched_prod_files": [
+        "httpx/__init__.py",
+        "httpx/_auth.py",
+        "httpx/_client.py",
+        "httpx/auth.py",
+        "httpx/client.py"
+      ],
+      "truncation_verified_equal": true,
+      "case_insensitive_extra_count": 0,
+      "commits": [
+        {
+          "doc_id": "c00413",
+          "date": "2019-12-18",
+          "subject": "No I/O auth (#[redacted])",
+          "files": [
+            "httpx/auth.py",
+            "httpx/client.py"
+          ],
+          "matched_lines": [
+            "+class FunctionAuth(Auth):",
+            "+from .auth import Auth, AuthTypes, BasicAuth, FunctionAuth",
+            "+                return FunctionAuth(func=auth)"
+          ]
+        },
+        {
+          "doc_id": "c00474",
+          "date": "2020-01-28",
+          "subject": "Switch to private module names (#[redacted])",
+          "files": [
+            "httpx/_client.py"
+          ],
+          "matched_lines": [
+            "-from .auth import Auth, AuthTypes, BasicAuth, FunctionAuth",
+            "+from ._auth import Auth, AuthTypes, BasicAuth, FunctionAuth"
+          ]
+        },
+        {
+          "doc_id": "c00499",
+          "date": "2020-04-15",
+          "subject": "Move types definitions to a dedicated module (#[redacted])",
+          "files": [
+            "httpx/_client.py"
+          ],
+          "matched_lines": [
+            "-from ._auth import Auth, AuthTypes, BasicAuth, FunctionAuth",
+            "+from ._auth import Auth, BasicAuth, FunctionAuth"
+          ]
+        },
+        {
+          "doc_id": "c00616",
+          "date": "2020-08-17",
+          "subject": "Add `Client.auth` setter (#[redacted])",
+          "files": [
+            "httpx/_client.py"
+          ],
+          "matched_lines": [
+            "+            return FunctionAuth(func=auth)",
+            "-                return FunctionAuth(func=auth)"
+          ]
+        },
+        {
+          "doc_id": "c00995",
+          "date": "2025-12-10",
+          "subject": "Expose `FunctionAuth` in `__all__` (#[redacted])",
+          "files": [
+            "httpx/__init__.py",
+            "httpx/_auth.py"
+          ],
+          "matched_lines": [
+            "+    \"FunctionAuth\",",
+            "+__all__ = [\"Auth\", \"BasicAuth\", \"DigestAuth\", \"FunctionAuth\", \"NetRCAuth\"]"
+          ]
+        }
+      ]
+    },
+    "httpx-lin-04": {
+      "question_id": "httpx-lin-04",
+      "repo_slug": "httpx",
+      "base_ref": "e347fb5e93b91f7cf63a575f595f33db8d90fe20",
+      "criterion_id": "brotli_decoder_prod_lines",
+      "criterion_summary": "All commits with a `+`/`-` diff line under `httpx/` matching exact identifier `BrotliDecoder` across `httpx/decoders.py` -> `httpx/_decoders.py` (2019-2021).",
+      "line_regex": "\\bBrotliDecoder\\b",
+      "prod_prefixes": [
+        "httpx/"
+      ],
+      "commit_ids": [
+        "c00184",
+        "c00624",
+        "c00650",
+        "c00741",
+        "c00765"
+      ],
+      "commit_count": 5,
+      "min_commit_gap": 24,
+      "date_range": [
+        "2019-07-27",
+        "2021-08-13"
+      ],
+      "year_span": 2,
+      "touched_prod_files": [
+        "httpx/_decoders.py",
+        "httpx/decoders.py"
+      ],
+      "truncation_verified_equal": true,
+      "case_insensitive_extra_count": 0,
+      "commits": [
+        {
+          "doc_id": "c00184",
+          "date": "2019-07-27",
+          "subject": "Added support for Google's Brotli library (#[redacted])",
+          "files": [
+            "httpx/decoders.py"
+          ],
+          "matched_lines": [
+            "-        ), \"The 'brotlipy' library must be installed to use 'BrotliDecoder'\"",
+            "+        ), \"The 'brotlipy' or 'brotli' library must be installed to use 'BrotliDecoder'\""
+          ]
+        },
+        {
+          "doc_id": "c00624",
+          "date": "2020-08-21",
+          "subject": "Packaging dependancy tweaks (#[redacted])",
+          "files": [
+            "httpx/_decoders.py"
+          ],
+          "matched_lines": [
+            "-        ), \"The 'brotlipy' or 'brotli' library must be installed to use 'BrotliDecoder'\"",
+            "+                \"Using 'BrotliDecoder', but the 'brotlipy' or 'brotli' library \""
+          ]
+        },
+        {
+          "doc_id": "c00650",
+          "date": "2020-09-10",
+          "subject": "Minor decoder refactoring. (#[redacted])",
+          "files": [
+            "httpx/_decoders.py"
+          ],
+          "matched_lines": [
+            "-class BrotliDecoder(Decoder):",
+            "+class BrotliDecoder(ContentDecoder):"
+          ]
+        },
+        {
+          "doc_id": "c00741",
+          "date": "2021-04-28",
+          "subject": "Update brotli support to use the brotlicffi package (#[redacted])",
+          "files": [
+            "httpx/_decoders.py"
+          ],
+          "matched_lines": [
+            "-                \"Using 'BrotliDecoder', but the 'brotlipy' or 'brotli' library \"",
+            "+                \"Using 'BrotliDecoder', but the 'brotlicffi' library \""
+          ]
+        },
+        {
+          "doc_id": "c00765",
+          "date": "2021-08-13",
+          "subject": "Use either brotli or brotlicffi. (#[redacted])",
+          "files": [
+            "httpx/_decoders.py"
+          ],
+          "matched_lines": [
+            "-                \"Using 'BrotliDecoder', but the 'brotlicffi' library \"",
+            "+                \"Using 'BrotliDecoder', but neither of the 'brotlicffi' or 'brotli' \""
+          ]
+        }
+      ]
+    },
+    "httpx-lin-05": {
+      "question_id": "httpx-lin-05",
+      "repo_slug": "httpx",
+      "base_ref": "e347fb5e93b91f7cf63a575f595f33db8d90fe20",
+      "criterion_id": "url_pattern_prod_lines",
+      "criterion_summary": "All commits with a `+`/`-` diff line under `httpx/` matching exact identifier `URLPattern` across `httpx/_utils.py` and `httpx/_client.py` (2020-2024).",
+      "line_regex": "\\bURLPattern\\b",
+      "prod_prefixes": [
+        "httpx/"
+      ],
+      "commit_ids": [
+        "c00581",
+        "c00698",
+        "c00717",
+        "c00902",
+        "c00943",
+        "c00982"
+      ],
+      "commit_count": 6,
+      "min_commit_gap": 19,
+      "date_range": [
+        "2020-08-01",
+        "2024-11-15"
+      ],
+      "year_span": 4,
+      "touched_prod_files": [
+        "httpx/_client.py",
+        "httpx/_utils.py"
+      ],
+      "truncation_verified_equal": true,
+      "case_insensitive_extra_count": 0,
+      "commits": [
+        {
+          "doc_id": "c00581",
+          "date": "2020-08-01",
+          "subject": "Rename URLMatcher -> URLPattern (#[redacted])",
+          "files": [
+            "httpx/_client.py",
+            "httpx/_utils.py"
+          ],
+          "matched_lines": [
+            "+    URLPattern,",
+            "+            URLPattern, typing.Optional[httpcore.SyncHTTPTransport]",
+            "+            URLPattern(key): None",
+            "+            URLPattern, typing.Optional[httpcore.AsyncHTTPTransport]"
+          ]
+        },
+        {
+          "doc_id": "c00698",
+          "date": "2020-11-24",
+          "subject": "Add support for Mount API (#[redacted])",
+          "files": [
+            "httpx/_client.py"
+          ],
+          "matched_lines": [
+            "+                {URLPattern(key): transport for key, transport in mounts.items()}",
+            "+                {URLPattern(key): transport for key, transport in mounts.items()}"
+          ]
+        },
+        {
+          "doc_id": "c00717",
+          "date": "2021-03-24",
+          "subject": "Transport API (#[redacted])",
+          "files": [
+            "httpx/_client.py"
+          ],
+          "matched_lines": [
+            "-            URLPattern, typing.Optional[httpcore.SyncHTTPTransport]",
+            "+        self._mounts: typing.Dict[URLPattern, typing.Optional[BaseTransport]] = {",
+            "-            URLPattern, typing.Optional[httpcore.AsyncHTTPTransport]",
+            "+        self._mounts: typing.Dict[URLPattern, typing.Optional[AsyncBaseTransport]] = {"
+          ]
+        },
+        {
+          "doc_id": "c00902",
+          "date": "2023-06-08",
+          "subject": "Fix URLPattern examples (#[redacted])",
+          "files": [
+            "httpx/_utils.py"
+          ],
+          "matched_lines": [
+            "-    >>> pattern = URLPattern(\"all\")",
+            "+    >>> pattern = URLPattern(\"all://\")",
+            "-    >>> pattern = URLPattern(\"https\")",
+            "+    >>> pattern = URLPattern(\"https://\")"
+          ]
+        },
+        {
+          "doc_id": "c00943",
+          "date": "2024-01-24",
+          "subject": "Use `__future__.annotations` (#[redacted])",
+          "files": [
+            "httpx/_client.py"
+          ],
+          "matched_lines": [
+            "-        self._mounts: typing.Dict[URLPattern, typing.Optional[BaseTransport]] = {",
+            "+        self._mounts: dict[URLPattern, BaseTransport | None] = {"
+          ]
+        },
+        {
+          "doc_id": "c00982",
+          "date": "2024-11-15",
+          "subject": "Move utility functions from _utils.py to _client.py (#[redacted])",
+          "files": [
+            "httpx/_client.py"
+          ],
+          "matched_lines": [
+            "-    URLPattern,",
+            "+from ._utils import URLPattern, get_environment_proxies"
+          ]
+        }
+      ]
+    },
+    "httpx-lin-06": {
+      "question_id": "httpx-lin-06",
+      "repo_slug": "httpx",
+      "base_ref": "e347fb5e93b91f7cf63a575f595f33db8d90fe20",
+      "criterion_id": "unsupported_protocol_prod_lines",
+      "criterion_summary": "All commits with a `+`/`-` diff line under `httpx/` matching exact identifier `UnsupportedProtocol` across `__init__.py`, `_exceptions.py`, `_transports/default.py` (2020-2024).",
+      "line_regex": "\\bUnsupportedProtocol\\b",
+      "prod_prefixes": [
+        "httpx/"
+      ],
+      "commit_ids": [
+        "c00598",
+        "c00604",
+        "c00612",
+        "c00717",
+        "c00946",
+        "c00973"
+      ],
+      "commit_count": 6,
+      "min_commit_gap": 6,
+      "date_range": [
+        "2020-08-07",
+        "2024-10-29"
+      ],
+      "year_span": 4,
+      "touched_prod_files": [
+        "httpx/__init__.py",
+        "httpx/_exceptions.py",
+        "httpx/_transports/default.py"
+      ],
+      "truncation_verified_equal": true,
+      "case_insensitive_extra_count": 0,
+      "commits": [
+        {
+          "doc_id": "c00598",
+          "date": "2020-08-07",
+          "subject": "Update to httpcore 0.10 (#[redacted])",
+          "files": [
+            "httpx/__init__.py",
+            "httpx/_exceptions.py"
+          ],
+          "matched_lines": [
+            "+    UnsupportedProtocol,",
+            "+    \"UnsupportedProtocol\",",
+            "+      - UnsupportedProtocol",
+            "+class UnsupportedProtocol(TransportError):"
+          ]
+        },
+        {
+          "doc_id": "c00604",
+          "date": "2020-08-11",
+          "subject": "Map rfc3986 exceptions (#[redacted])",
+          "files": [
+            "httpx/_exceptions.py"
+          ],
+          "matched_lines": [
+            "-# transport layer using `UnsupportedProtocol()`.`",
+            "-InvalidURL = UnsupportedProtocol"
+          ]
+        },
+        {
+          "doc_id": "c00612",
+          "date": "2020-08-15",
+          "subject": "Add exported members test (#[redacted])",
+          "files": [
+            "httpx/__init__.py"
+          ],
+          "matched_lines": [
+            "-    \"UnsupportedProtocol\",",
+            "+    \"UnsupportedProtocol\","
+          ]
+        },
+        {
+          "doc_id": "c00717",
+          "date": "2021-03-24",
+          "subject": "Transport API (#[redacted])",
+          "files": [
+            "httpx/_exceptions.py"
+          ],
+          "matched_lines": [
+            "-    httpcore.UnsupportedProtocol: UnsupportedProtocol,"
+          ]
+        },
+        {
+          "doc_id": "c00946",
+          "date": "2024-02-23",
+          "subject": "Define and expose the API from the same place (#[redacted])",
+          "files": [
+            "httpx/__init__.py",
+            "httpx/_exceptions.py"
+          ],
+          "matched_lines": [
+            "-    UnsupportedProtocol,",
+            "+    \"UnsupportedProtocol\","
+          ]
+        },
+        {
+          "doc_id": "c00973",
+          "date": "2024-10-29",
+          "subject": "made dependencies on certifi and httpcore only load when required (#[redacted])",
+          "files": [
+            "httpx/_transports/default.py"
+          ],
+          "matched_lines": [
+            "+        httpcore.UnsupportedProtocol: UnsupportedProtocol,",
+            "-    httpcore.UnsupportedProtocol: UnsupportedProtocol,"
+          ]
+        }
+      ]
+    },
+    "urllib3-lin-01": {
+      "question_id": "urllib3-lin-01",
+      "repo_slug": "urllib3",
+      "base_ref": "90afd7d87cb348c16094cc24493971324be928a0",
+      "criterion_id": "zstd_decoder_prod_lines",
+      "criterion_summary": "All commits with a `+`/`-` diff line under `urllib3/` or `src/urllib3/` matching exact identifier `ZstdDecoder` (2022-2025).",
+      "line_regex": "\\bZstdDecoder\\b",
+      "prod_prefixes": [
+        "src/urllib3/",
+        "urllib3/"
+      ],
+      "commit_ids": [
+        "c02457",
+        "c02709",
+        "c02730"
+      ],
+      "commit_count": 3,
+      "min_commit_gap": 21,
+      "date_range": [
+        "2022-06-23",
+        "2025-10-28"
+      ],
+      "year_span": 3,
+      "touched_prod_files": [
+        "src/urllib3/response.py"
+      ],
+      "truncation_verified_equal": true,
+      "case_insensitive_extra_count": 0,
+      "commits": [
+        {
+          "doc_id": "c02457",
+          "date": "2022-06-23",
+          "subject": "Add support for decoding Zstandard",
+          "files": [
+            "src/urllib3/response.py"
+          ],
+          "matched_lines": [
+            "+    # valid zstd stream was fed into the ZstdDecoder.",
+            "+    class ZstdDecoder(ContentDecoder):",
+            "+        return ZstdDecoder()"
+          ]
+        },
+        {
+          "doc_id": "c02709",
+          "date": "2025-05-30",
+          "subject": "Add support for the new `compression.zstd` module in Python 3.14 (#[redacted])",
+          "files": [
+            "src/urllib3/response.py"
+          ],
+          "matched_lines": [
+            "-    # valid zstd stream was fed into the ZstdDecoder.",
+            "+        # valid zstd stream was fed into the ZstdDecoder.",
+            "+        class ZstdDecoder(ContentDecoder):  # type: ignore[no-redef]"
+          ]
+        },
+        {
+          "doc_id": "c02730",
+          "date": "2025-10-28",
+          "subject": "Use backport.zstd instead of zstandard (#[redacted])",
+          "files": [
+            "src/urllib3/response.py"
+          ],
+          "matched_lines": [
+            "-        # valid zstd stream was fed into the ZstdDecoder.",
+            "-        class ZstdDecoder(ContentDecoder):  # type: ignore[no-redef]"
+          ]
+        }
+      ]
+    },
+    "urllib3-lin-02": {
+      "question_id": "urllib3-lin-02",
+      "repo_slug": "urllib3",
+      "base_ref": "90afd7d87cb348c16094cc24493971324be928a0",
+      "criterion_id": "set_file_position_prod_lines",
+      "criterion_summary": "All commits with a `+`/`-` diff line under `urllib3/` or `src/urllib3/` matching exact identifier `set_file_position` across 4 paths (`urllib3/` -> `src/urllib3/`, 2016-2022).",
+      "line_regex": "\\bset_file_position\\b",
+      "prod_prefixes": [
+        "src/urllib3/",
+        "urllib3/"
+      ],
+      "commit_ids": [
+        "c01666",
+        "c02299",
+        "c02429"
+      ],
+      "commit_count": 3,
+      "min_commit_gap": 130,
+      "date_range": [
+        "2016-11-18",
+        "2022-01-05"
+      ],
+      "year_span": 6,
+      "touched_prod_files": [
+        "src/urllib3/connectionpool.py",
+        "src/urllib3/util/request.py",
+        "urllib3/connectionpool.py",
+        "urllib3/util/request.py"
+      ],
+      "truncation_verified_equal": true,
+      "case_insensitive_extra_count": 0,
+      "commits": [
+        {
+          "doc_id": "c01666",
+          "date": "2016-11-18",
+          "subject": "moving rewind_body logic from urlopen to util function",
+          "files": [
+            "urllib3/connectionpool.py",
+            "urllib3/util/request.py"
+          ],
+          "matched_lines": [
+            "+from .util.request import set_file_position",
+            "+        body_pos = set_file_position(body, body_pos)",
+            "+def set_file_position(body, pos):"
+          ]
+        },
+        {
+          "doc_id": "c02299",
+          "date": "2021-05-07",
+          "subject": "Add type hints to urllib3.util.request",
+          "files": [
+            "src/urllib3/util/request.py"
+          ],
+          "matched_lines": [
+            "-def set_file_position(body, pos):",
+            "+def set_file_position("
+          ]
+        },
+        {
+          "doc_id": "c02429",
+          "date": "2022-01-05",
+          "subject": "Add sentinel type for _FAILEDTELL (#[redacted])",
+          "files": [
+            "src/urllib3/connectionpool.py"
+          ],
+          "matched_lines": [
+            "-from .util.request import set_file_position",
+            "+from .util.request import _TYPE_BODY_POSITION, set_file_position"
+          ]
+        }
+      ]
+    },
+    "urllib3-lin-03": {
+      "question_id": "urllib3-lin-03",
+      "repo_slug": "urllib3",
+      "base_ref": "90afd7d87cb348c16094cc24493971324be928a0",
+      "criterion_id": "encode_multipart_formdata_def_lines",
+      "criterion_summary": "All commits with a `+`/`-` diff line under `urllib3/` or `src/urllib3/` modifying `def encode_multipart_formdata` (`urllib3/filepost.py` -> `src/urllib3/filepost.py`, 2009-2021).",
+      "line_regex": "\\bdef encode_multipart_formdata\\b",
+      "prod_prefixes": [
+        "src/urllib3/",
+        "urllib3/"
+      ],
+      "commit_ids": [
+        "c00001",
+        "c00060",
+        "c02275"
+      ],
+      "commit_count": 3,
+      "min_commit_gap": 59,
+      "date_range": [
+        "2009-12-10",
+        "2021-02-10"
+      ],
+      "year_span": 12,
+      "touched_prod_files": [
+        "src/urllib3/filepost.py",
+        "urllib3/filepost.py"
+      ],
+      "truncation_verified_equal": true,
+      "case_insensitive_extra_count": 0,
+      "commits": [
+        {
+          "doc_id": "c00001",
+          "date": "2009-12-10",
+          "subject": "Initial import of source.",
+          "files": [
+            "urllib3/filepost.py"
+          ],
+          "matched_lines": [
+            "+def encode_multipart_formdata(fields):"
+          ]
+        },
+        {
+          "doc_id": "c00060",
+          "date": "2011-09-21",
+          "subject": "Added boundary param to multipart encoding, still messing with test_lazy_load_twice, now failing by hanging.",
+          "files": [
+            "urllib3/filepost.py"
+          ],
+          "matched_lines": [
+            "-def encode_multipart_formdata(fields):",
+            "+def encode_multipart_formdata(fields, boundary=None):"
+          ]
+        },
+        {
+          "doc_id": "c02275",
+          "date": "2021-02-10",
+          "subject": "Remove deprecated iter_fields(), add type hints to 'fields' and 'filepost' modules (#[redacted])",
+          "files": [
+            "src/urllib3/filepost.py"
+          ],
+          "matched_lines": [
+            "-def encode_multipart_formdata(fields, boundary=None):",
+            "+def encode_multipart_formdata("
+          ]
+        }
+      ]
+    },
+    "urllib3-lin-04": {
+      "question_id": "urllib3-lin-04",
+      "repo_slug": "urllib3",
+      "base_ref": "90afd7d87cb348c16094cc24493971324be928a0",
+      "criterion_id": "http_response_class_def_lines",
+      "criterion_summary": "All commits with a `+`/`-` diff line under `urllib3/` or `src/urllib3/` modifying `class HTTPResponse` across `connectionpool.py` -> `response.py` -> `src/urllib3/response.py` (2009-2020).",
+      "line_regex": "\\bclass HTTPResponse\\b",
+      "prod_prefixes": [
+        "src/urllib3/",
+        "urllib3/"
+      ],
+      "commit_ids": [
+        "c00001",
+        "c00052",
+        "c00458",
+        "c02255"
+      ],
+      "commit_count": 4,
+      "min_commit_gap": 51,
+      "date_range": [
+        "2009-12-10",
+        "2020-11-28"
+      ],
+      "year_span": 11,
+      "touched_prod_files": [
+        "src/urllib3/response.py",
+        "urllib3/connectionpool.py",
+        "urllib3/response.py"
+      ],
+      "truncation_verified_equal": true,
+      "case_insensitive_extra_count": 0,
+      "commits": [
+        {
+          "doc_id": "c00001",
+          "date": "2009-12-10",
+          "subject": "Initial import of source.",
+          "files": [
+            "urllib3/connectionpool.py"
+          ],
+          "matched_lines": [
+            "+class HTTPResponse(object):"
+          ]
+        },
+        {
+          "doc_id": "c00052",
+          "date": "2011-09-19",
+          "subject": "Refactored out response.py and exceptions.py response.HTTPResponse now supports optional preloading of the body, and the decode functions are standalone.",
+          "files": [
+            "urllib3/connectionpool.py",
+            "urllib3/response.py"
+          ],
+          "matched_lines": [
+            "-class HTTPResponse(object):",
+            "+class HTTPResponse(object):"
+          ]
+        },
+        {
+          "doc_id": "c00458",
+          "date": "2013-05-31",
+          "subject": "add io.IOBase compatibility to HTTPResponse",
+          "files": [
+            "urllib3/response.py"
+          ],
+          "matched_lines": [
+            "-class HTTPResponse(object):",
+            "+class HTTPResponse(io.IOBase):"
+          ]
+        },
+        {
+          "doc_id": "c02255",
+          "date": "2020-11-28",
+          "subject": "Add BaseHTTPResponse base class",
+          "files": [
+            "src/urllib3/response.py"
+          ],
+          "matched_lines": [
+            "-class HTTPResponse(io.IOBase):",
+            "+class HTTPResponse(BaseHTTPResponse):"
+          ]
+        }
+      ]
+    },
+    "urllib3-lin-05": {
+      "question_id": "urllib3-lin-05",
+      "repo_slug": "urllib3",
+      "base_ref": "90afd7d87cb348c16094cc24493971324be928a0",
+      "criterion_id": "http_header_dict_class_def_lines",
+      "criterion_summary": "All commits with a `+`/`-` diff line under `urllib3/` or `src/urllib3/` modifying `class HTTPHeaderDict` across `urllib3/_collections.py` -> `src/urllib3/_collections.py` (2014-2022).",
+      "line_regex": "\\bclass HTTPHeaderDict\\b",
+      "prod_prefixes": [
+        "src/urllib3/",
+        "urllib3/"
+      ],
+      "commit_ids": [
+        "c00719",
+        "c01055",
+        "c01223",
+        "c02280",
+        "c02496"
+      ],
+      "commit_count": 5,
+      "min_commit_gap": 168,
+      "date_range": [
+        "2014-01-31",
+        "2022-11-21"
+      ],
+      "year_span": 8,
+      "touched_prod_files": [
+        "src/urllib3/_collections.py",
+        "urllib3/_collections.py"
+      ],
+      "truncation_verified_equal": true,
+      "case_insensitive_extra_count": 0,
+      "commits": [
+        {
+          "doc_id": "c00719",
+          "date": "2014-01-31",
+          "subject": "add HTTPHeaderDict",
+          "files": [
+            "urllib3/_collections.py"
+          ],
+          "matched_lines": [
+            "+class HTTPHeaderDict(MutableMapping):"
+          ]
+        },
+        {
+          "doc_id": "c01055",
+          "date": "2015-02-11",
+          "subject": "Faster headers implementation",
+          "files": [
+            "urllib3/_collections.py"
+          ],
+          "matched_lines": [
+            "-class HTTPHeaderDict(MutableMapping):",
+            "+class HTTPHeaderDict(dict):"
+          ]
+        },
+        {
+          "doc_id": "c01223",
+          "date": "2015-07-17",
+          "subject": "Change HTTPHeaderDict superclass to MutableMapping",
+          "files": [
+            "urllib3/_collections.py"
+          ],
+          "matched_lines": [
+            "-class HTTPHeaderDict(dict):",
+            "+class HTTPHeaderDict(MutableMapping):"
+          ]
+        },
+        {
+          "doc_id": "c02280",
+          "date": "2021-03-08",
+          "subject": "Add type hints to collections and exceptions modules",
+          "files": [
+            "src/urllib3/_collections.py"
+          ],
+          "matched_lines": [
+            "-class HTTPHeaderDict(MutableMapping):",
+            "+class HTTPHeaderDict(MutableMapping[str, str]):"
+          ]
+        },
+        {
+          "doc_id": "c02496",
+          "date": "2022-11-21",
+          "subject": "Use the typing namespace and from __future__ import annotations",
+          "files": [
+            "src/urllib3/_collections.py"
+          ],
+          "matched_lines": [
+            "-class HTTPHeaderDict(MutableMapping[str, str]):",
+            "+class HTTPHeaderDict(typing.MutableMapping[str, str]):"
+          ]
+        }
+      ]
+    },
+    "urllib3-lin-06": {
+      "question_id": "urllib3-lin-06",
+      "repo_slug": "urllib3",
+      "base_ref": "90afd7d87cb348c16094cc24493971324be928a0",
+      "criterion_id": "recently_used_container_class_def_lines",
+      "criterion_summary": "All commits with a `+`/`-` diff line under `urllib3/` or `src/urllib3/` modifying `class RecentlyUsedContainer` across `poolmanager.py` -> `_collections.py` -> `src/urllib3/_collections.py` (2011-2022).",
+      "line_regex": "\\bclass RecentlyUsedContainer\\b",
+      "prod_prefixes": [
+        "src/urllib3/",
+        "urllib3/"
+      ],
+      "commit_ids": [
+        "c00042",
+        "c00054",
+        "c00126",
+        "c00288",
+        "c02280",
+        "c02496"
+      ],
+      "commit_count": 6,
+      "min_commit_gap": 12,
+      "date_range": [
+        "2011-09-18",
+        "2022-11-21"
+      ],
+      "year_span": 11,
+      "touched_prod_files": [
+        "src/urllib3/_collections.py",
+        "urllib3/_collections.py",
+        "urllib3/poolmanager.py"
+      ],
+      "truncation_verified_equal": true,
+      "case_insensitive_extra_count": 0,
+      "commits": [
+        {
+          "doc_id": "c00042",
+          "date": "2011-09-18",
+          "subject": "Adding first crack at a PoolManager, completely untested.",
+          "files": [
+            "urllib3/poolmanager.py"
+          ],
+          "matched_lines": [
+            "+class RecentlyUsedContainer(MutableMapping):"
+          ]
+        },
+        {
+          "doc_id": "c00054",
+          "date": "2011-09-20",
+          "subject": "Refactoring: Moved RecentlyUsedContainer out to its own submodule.",
+          "files": [
+            "urllib3/_collections.py",
+            "urllib3/poolmanager.py"
+          ],
+          "matched_lines": [
+            "+class RecentlyUsedContainer(MutableMapping):",
+            "-class RecentlyUsedContainer(MutableMapping):"
+          ]
+        },
+        {
+          "doc_id": "c00126",
+          "date": "2011-11-12",
+          "subject": "Removing collections.MutableMapping dependency, simplified code in the process.",
+          "files": [
+            "urllib3/_collections.py"
+          ],
+          "matched_lines": [
+            "-class RecentlyUsedContainer(MutableMapping):",
+            "+class RecentlyUsedContainer(dict):"
+          ]
+        },
+        {
+          "doc_id": "c00288",
+          "date": "2012-07-17",
+          "subject": "Refactor to support eager release of pooled connections",
+          "files": [
+            "urllib3/_collections.py"
+          ],
+          "matched_lines": [
+            "-class RecentlyUsedContainer(dict):",
+            "+class RecentlyUsedContainer(MutableMapping):"
+          ]
+        },
+        {
+          "doc_id": "c02280",
+          "date": "2021-03-08",
+          "subject": "Add type hints to collections and exceptions modules",
+          "files": [
+            "src/urllib3/_collections.py"
+          ],
+          "matched_lines": [
+            "-class RecentlyUsedContainer(MutableMapping):",
+            "+class RecentlyUsedContainer(Generic[_KT, _VT], MutableMapping[_KT, _VT]):"
+          ]
+        },
+        {
+          "doc_id": "c02496",
+          "date": "2022-11-21",
+          "subject": "Use the typing namespace and from __future__ import annotations",
+          "files": [
+            "src/urllib3/_collections.py"
+          ],
+          "matched_lines": [
+            "-class RecentlyUsedContainer(Generic[_KT, _VT], MutableMapping[_KT, _VT]):",
+            "+class RecentlyUsedContainer(typing.Generic[_KT, _VT], typing.MutableMapping[_KT, _VT]):"
+          ]
+        }
+      ]
+    }
+  }
+}

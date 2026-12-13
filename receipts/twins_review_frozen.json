@@ -1,0 +1,215 @@
+{
+  "timestamp_utc": "2026-12-13T21:48:06.895947+00:00",
+  "retriever_backend": "fastembed:BAAI/bge-small-en-v1.5",
+  "free_cutoff_utc": "2026-12-14T07:45:00+00:00",
+  "twins_tried": 12,
+  "admitted_count": 0,
+  "trial_log": [
+    {
+      "pair_id": "httpx-rev-01",
+      "target_doc_id": "c00610",
+      "swap_tokens": [
+        "Handle",
+        "URL"
+      ],
+      "task_mode": "review",
+      "retriever_backend": "fastembed:BAAI/bge-small-en-v1.5",
+      "bm25_multiset_identical": true,
+      "arm_b_sha256_a": "c2f2d948e9a35537386fb6b419fd140011563a4672f0c1c282c775801ed9cc93",
+      "arm_b_sha256_b": "",
+      "arm_b_byte_identical": false,
+      "admissible": false,
+      "admissibility_reason": "Target commit 'c00610' already retrieved inside Arm B 128k window.",
+      "twins_tried": 1
+    },
+    {
+      "pair_id": "httpx-rev-05",
+      "target_doc_id": "c00891",
+      "swap_tokens": [
+        "NO_PROXY",
+        "should"
+      ],
+      "task_mode": "review",
+      "retriever_backend": "fastembed:BAAI/bge-small-en-v1.5",
+      "bm25_multiset_identical": true,
+      "arm_b_sha256_a": "fa66ffa54038eaf3ab5ca2c07d13a8542d05ea02f3959384487e095140089562",
+      "arm_b_sha256_b": "",
+      "arm_b_byte_identical": false,
+      "admissible": false,
+      "admissibility_reason": "Target commit 'c00891' already retrieved inside Arm B 128k window.",
+      "twins_tried": 2
+    },
+    {
+      "pair_id": "urllib3-rev-03",
+      "target_doc_id": "c02394",
+      "swap_tokens": [
+        "Strip",
+        "brackets"
+      ],
+      "task_mode": "review",
+      "retriever_backend": "fastembed:BAAI/bge-small-en-v1.5",
+      "bm25_multiset_identical": true,
+      "arm_b_sha256_a": "6f6e413e78c9f5472182da53a9eddf4605bfd38a237718a70feae7105f83d378",
+      "arm_b_sha256_b": "",
+      "arm_b_byte_identical": false,
+      "admissible": false,
+      "admissibility_reason": "Target commit 'c02394' already retrieved inside Arm B 128k window.",
+      "twins_tried": 3
+    },
+    {
+      "pair_id": "httpx-rev-04",
+      "target_doc_id": "c00927",
+      "swap_tokens": [
+        "Allow",
+        "URLs"
+      ],
+      "task_mode": "review",
+      "retriever_backend": "fastembed:BAAI/bge-small-en-v1.5",
+      "bm25_multiset_identical": true,
+      "arm_b_sha256_a": "b245e5ae99fcf4029c8489ec2dcd752937d5a2ee9cd0176097b2cdb5e12c277e",
+      "arm_b_sha256_b": "85efad1e0ef82305660550f708cedb8fe20294891140cb29103008da50477dc7",
+      "arm_b_byte_identical": false,
+      "admissible": false,
+      "admissibility_reason": "Arm B request payload SHA-256 diverged after index rebuild (dense half shifted ranking): b245e5ae99fc != 85efad1e0ef8.",
+      "twins_tried": 4
+    },
+    {
+      "pair_id": "urllib3-rev-05",
+      "target_doc_id": "c02327",
+      "swap_tokens": [
+        "remove_headers_on_redirect",
+        "feature"
+      ],
+      "task_mode": "review",
+      "retriever_backend": "fastembed:BAAI/bge-small-en-v1.5",
+      "bm25_multiset_identical": true,
+      "arm_b_sha256_a": "834ee125b4db99b3db4d2f4bcb2f346e51fc302c72a7584207c90f676075aae9",
+      "arm_b_sha256_b": "",
+      "arm_b_byte_identical": false,
+      "admissible": false,
+      "admissibility_reason": "Target commit 'c02327' already retrieved inside Arm B 128k window.",
+      "twins_tried": 5
+    },
+    {
+      "pair_id": "httpx-rev-06",
+      "target_doc_id": "c00807",
+      "swap_tokens": [
+        "Preserve",
+        "Authorization"
+      ],
+      "task_mode": "review",
+      "retriever_backend": "fastembed:BAAI/bge-small-en-v1.5",
+      "bm25_multiset_identical": true,
+      "arm_b_sha256_a": "c7912d635a3a6c282121dcf21debaaa1fbf91128b053d11db064dbbb90cdc0ed",
+      "arm_b_sha256_b": "",
+      "arm_b_byte_identical": false,
+      "admissible": false,
+      "admissibility_reason": "Target commit 'c00807' already retrieved inside Arm B 128k window.",
+      "twins_tried": 6
+    },
+    {
+      "pair_id": "urllib3-rev-04",
+      "target_doc_id": "c02645",
+      "swap_tokens": [
+        "Stop",
+        "casting"
+      ],
+      "task_mode": "review",
+      "retriever_backend": "fastembed:BAAI/bge-small-en-v1.5",
+      "bm25_multiset_identical": true,
+      "arm_b_sha256_a": "68f9bbe62bb8413d1b91f6845720c8281c057745c33c243d7186bce7b0333fb5",
+      "arm_b_sha256_b": "",
+      "arm_b_byte_identical": false,
+      "admissible": false,
+      "admissibility_reason": "Target commit 'c02645' already retrieved inside Arm B 128k window.",
+      "twins_tried": 7
+    },
+    {
+      "pair_id": "httpx-rev-03",
+      "target_doc_id": "c00968",
+      "swap_tokens": [
+        "Ensure",
+        "JSON"
+      ],
+      "task_mode": "review",
+      "retriever_backend": "fastembed:BAAI/bge-small-en-v1.5",
+      "bm25_multiset_identical": true,
+      "arm_b_sha256_a": "d5378382673c38710b4e557ddf196a091ddb449b969be646ea839accae6d82ce",
+      "arm_b_sha256_b": "",
+      "arm_b_byte_identical": false,
+      "admissible": false,
+      "admissibility_reason": "Target commit 'c00968' already retrieved inside Arm B 128k window.",
+      "twins_tried": 8
+    },
+    {
+      "pair_id": "httpx-rev-02",
+      "target_doc_id": "c00799",
+      "swap_tokens": [
+        "Headers",
+        "update"
+      ],
+      "task_mode": "review",
+      "retriever_backend": "fastembed:BAAI/bge-small-en-v1.5",
+      "bm25_multiset_identical": true,
+      "arm_b_sha256_a": "d139b8af452ed2359ecf7e913b545a335ddbf325577a08c492c3b2412d7d2bce",
+      "arm_b_sha256_b": "",
+      "arm_b_byte_identical": false,
+      "admissible": false,
+      "admissibility_reason": "Target commit 'c00799' already retrieved inside Arm B 128k window.",
+      "twins_tried": 9
+    },
+    {
+      "pair_id": "urllib3-rev-02",
+      "target_doc_id": "c02833",
+      "swap_tokens": [
+        "Keep",
+        "stored"
+      ],
+      "task_mode": "review",
+      "retriever_backend": "fastembed:BAAI/bge-small-en-v1.5",
+      "bm25_multiset_identical": true,
+      "arm_b_sha256_a": "1820326bee42d698054f34d8da6fa9b8698315b9a66fc433c0948bcf6ba087f2",
+      "arm_b_sha256_b": "",
+      "arm_b_byte_identical": false,
+      "admissible": false,
+      "admissibility_reason": "Target commit 'c02833' already retrieved inside Arm B 128k window.",
+      "twins_tried": 10
+    },
+    {
+      "pair_id": "urllib3-rev-01",
+      "target_doc_id": "c02775",
+      "swap_tokens": [
+        "Reject",
+        "invalid"
+      ],
+      "task_mode": "review",
+      "retriever_backend": "fastembed:BAAI/bge-small-en-v1.5",
+      "bm25_multiset_identical": true,
+      "arm_b_sha256_a": "eb6d893a380d8f5dc7c2d8479e1ab73b89b49f8221dca97773d824e1c2987d4c",
+      "arm_b_sha256_b": "",
+      "arm_b_byte_identical": false,
+      "admissible": false,
+      "admissibility_reason": "Target commit 'c02775' already retrieved inside Arm B 128k window.",
+      "twins_tried": 11
+    },
+    {
+      "pair_id": "urllib3-rev-06",
+      "target_doc_id": "c02740",
+      "swap_tokens": [
+        "Handle",
+        "massive"
+      ],
+      "task_mode": "review",
+      "retriever_backend": "fastembed:BAAI/bge-small-en-v1.5",
+      "bm25_multiset_identical": true,
+      "arm_b_sha256_a": "9e2c7c9b75388d429a7d6a503b1cf880c0ac7c6c12fbd076e4fb51f0d5887bf2",
+      "arm_b_sha256_b": "",
+      "arm_b_byte_identical": false,
+      "admissible": false,
+      "admissibility_reason": "Target commit 'c02740' already retrieved inside Arm B 128k window.",
+      "twins_tried": 12
+    }
+  ],
+  "stopped_by_cutoff": false,
+  "runs": []
+}

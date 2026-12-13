@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import math
 import re
 from collections import Counter
@@ -80,13 +81,17 @@ class TfidfDenseBackend:
         self.dims = dims
         self._idf: np.ndarray | None = None
 
+    def _hash_bucket(self, key: str) -> int:
+        digest = hashlib.blake2b(key.encode("utf-8"), digest_size=8).digest()
+        return int.from_bytes(digest, "little") % self.dims
+
     def _ngrams(self, text: str) -> Counter[int]:
         counts: Counter[int] = Counter()
         words = tokenize_code(text[:6000])
         for w in words:
-            counts[hash(("w", w)) % self.dims] += 1
+            counts[self._hash_bucket(f"w:{w}")] += 1
         for i in range(len(words) - 1):
-            counts[hash(("b", words[i], words[i + 1])) % self.dims] += 1
+            counts[self._hash_bucket(f"b:{words[i]}\x00{words[i + 1]}")] += 1
         return counts
 
     def embed_documents(self, texts: list[str]) -> np.ndarray:

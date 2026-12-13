@@ -1,0 +1,96 @@
+# Consultative full-history PR review powered by Chesterton + SubQ Savant 1.4.
+#
+# Design principles:
+# - Strictly consultative: posts/updates a single advisory PR comment and ALWAYS exits 0.
+# - Never blocks merges (`ci_blocking: false`).
+# - Opt-in: skips cleanly when `SUBQ_API_KEY` is not set (e.g. fork PRs).
+# - Reuses a stable per-base-branch `prompt_cache_key` so warm PR reviews cost ~$0.03/PR.
+
+name: Chesterton Consultative PR Review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  chesterton-review:
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - name: Checkout full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check SubQ API key availability
+        id: keycheck
+        env:
+          SUBQ_API_KEY: ${{ secrets.SUBQ_API_KEY }}
+        run: |
+          if [ -n "$SUBQ_API_KEY" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "SUBQ_API_KEY secret not set; skipping consultative review."
+          fi
+
+      - name: Set up uv
+        if: steps.keycheck.outputs.enabled == 'true'
+        uses: astral-sh/setup-uv@v5
+
+      - name: Install Chesterton
+        if: steps.keycheck.outputs.enabled == 'true'
+        run: uv sync --frozen --no-dev
+
+      - name: Run consultative full-history review
+        if: steps.keycheck.outputs.enabled == 'true'
+        env:
+          SUBQ_API_KEY: ${{ secrets.SUBQ_API_KEY }}
+          ALLOW_PAID_SUBQ: "1"
+        run: |
+          BASE_SHA="${{ github.event.pull_request.base.sha }}"
+          HEAD_SHA="${{ github.event.pull_request.head.sha }}"
+          CACHE_KEY="chesterton-${GITHUB_REPOSITORY//\//-}-${BASE_SHA:0:12}"
+          uv run chesterton review \
+            --repo . \
+            --ref "$BASE_SHA" \
+            --pr-range "${BASE_SHA}..${HEAD_SHA}" \
+            --pr-description "${{ github.event.pull_request.title }}" \
+            --cache-key "$CACHE_KEY" \
+            --out review_result.json
+          uv run python scripts/format_pr_comment.py review_result.json --out review_comment.md
+
+      - name: Post or update consultative PR comment
+        if: steps.keycheck.outputs.enabled == 'true' && hashFiles('review_comment.md') != ''
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const body = fs.readFileSync('review_comment.md', 'utf8');
+            const marker = '<!-- chesterton-consultative-review -->';
+            const { data: comments } = await github.rest.issues.listComments({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+            });
+            const existing = comments.find(c => c.body && c.body.includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                body,
+              });
+            }
