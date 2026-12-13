@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import os
 import time
+from collections.abc import Iterator
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Literal
 
 import httpx
@@ -12,6 +16,24 @@ from openai import OpenAI
 
 DEFAULT_BASE_URL = "https://api.subq.ai/v1"
 DEFAULT_MODEL = "subq-savant-1.4"
+DEFAULT_BIG_CALL_LOCK = Path("/tmp/subq_savant_big_call.lock")
+BIG_CALL_CHAR_THRESHOLD = 3_000_000  # ~850k+ tokens: serialize to stay under 5M concurrent cap
+
+
+@contextlib.contextmanager
+def _maybe_serialize(lock_path: Path | None, payload_chars: int) -> Iterator[None]:
+    """Serialize large (>~850k token) Savant requests across local workers to avoid 429s."""
+    if lock_path is None or payload_chars < BIG_CALL_CHAR_THRESHOLD:
+        yield
+        return
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_path.open("a+") as fh:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
 
 # Standard post-preview pricing (USD per 1M tokens) from docs.subq.ai
 PRICE_INPUT_PER_MTOK = 0.10
@@ -32,6 +54,7 @@ class SavantConfig:
     model: str = DEFAULT_MODEL
     timeout_s: float = 900.0
     max_retries: int = 2
+    big_call_lock: Path | None = DEFAULT_BIG_CALL_LOCK
 
     @classmethod
     def from_env(cls, *, model: str = DEFAULT_MODEL, timeout_s: float = 900.0) -> SavantConfig:
@@ -146,31 +169,34 @@ class SavantClient:
         response_id: str | None = None
         usage: Any = None
 
-        stream = self._openai.chat.completions.create(**kwargs)
-        for event in stream:
-            if getattr(event, "id", None) and response_id is None:
-                response_id = event.id
-            if getattr(event, "usage", None) is not None:
-                usage = event.usage
-            choices = getattr(event, "choices", None) or []
-            if not choices:
-                continue
-            choice = choices[0]
-            if getattr(choice, "finish_reason", None):
-                finish_reason = choice.finish_reason
-            delta = getattr(choice, "delta", None)
-            if delta is None:
-                continue
-            r_chunk = getattr(delta, "reasoning", None) or getattr(delta, "reasoning_content", None)
-            if r_chunk:
-                if ttft_s is None:
-                    ttft_s = time.perf_counter() - t0
-                reasoning_parts.append(r_chunk)
-            c_chunk = getattr(delta, "content", None)
-            if c_chunk:
-                if ttft_s is None:
-                    ttft_s = time.perf_counter() - t0
-                content_parts.append(c_chunk)
+        with _maybe_serialize(self.config.big_call_lock, len(corpus_prefix) + len(question)):
+            stream = self._openai.chat.completions.create(**kwargs)
+            for event in stream:
+                if getattr(event, "id", None) and response_id is None:
+                    response_id = event.id
+                if getattr(event, "usage", None) is not None:
+                    usage = event.usage
+                choices = getattr(event, "choices", None) or []
+                if not choices:
+                    continue
+                choice = choices[0]
+                if getattr(choice, "finish_reason", None):
+                    finish_reason = choice.finish_reason
+                delta = getattr(choice, "delta", None)
+                if delta is None:
+                    continue
+                r_chunk = getattr(delta, "reasoning", None) or getattr(
+                    delta, "reasoning_content", None
+                )
+                if r_chunk:
+                    if ttft_s is None:
+                        ttft_s = time.perf_counter() - t0
+                    reasoning_parts.append(r_chunk)
+                c_chunk = getattr(delta, "content", None)
+                if c_chunk:
+                    if ttft_s is None:
+                        ttft_s = time.perf_counter() - t0
+                    content_parts.append(c_chunk)
 
         total_s = time.perf_counter() - t0
         content = "".join(content_parts)
