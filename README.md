@@ -115,8 +115,8 @@ Every cited commit hash was verified against the upstream Git history. On `urlli
 ### Verify Everything Offline (Zero API Key)
 
 ```bash
-uv sync --frozen --dev
-make verify        # ruff format/check + 66 pytest unit tests
+uv sync --frozen --extra dev
+make verify        # ruff format/check + 68 pytest unit tests
 make replay        # SHA-256 verify & replay all 172 frozen benchmark receipts (< 1s)
 make charts        # regenerate all 300 DPI charts directly from receipts/
 ```

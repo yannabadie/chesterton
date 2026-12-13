@@ -10,11 +10,11 @@ help:
 	@echo "  make demo-offline  Render formatted consultative PR advisory from frozen showcase"
 
 lint:
-	uv run ruff format --check src tests scripts
-	uv run ruff check src tests scripts
+	uv run --extra dev ruff format --check src tests scripts
+	uv run --extra dev ruff check src tests scripts
 
 test:
-	uv run pytest -q
+	uv run --extra dev pytest -q
 
 verify: lint test
 
