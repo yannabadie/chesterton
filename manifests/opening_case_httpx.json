@@ -1,0 +1,82 @@
+{
+  "case_id": "opening-httpx-0.21.2-syncbytestream",
+  "role": "real_historical_opening_case_out_of_score",
+  "repo": "encode/httpx",
+  "repo_slug": "httpx",
+  "title": "httpx 0.21.2 SyncByteStream.read() regression (PR #1948 -> fixed by PR #2016 in 0.21.3)",
+  "tags": {
+    "before_good": {
+      "tag": "0.21.1",
+      "sha": "716749e3fd3c99cb47cc20b96def280dcb3c8d16"
+    },
+    "broken_release": {
+      "tag": "0.21.2",
+      "sha": "f6b76571fa2d2ec89224dbcc82e1b6bfb7144d0f"
+    },
+    "fixed_release": {
+      "tag": "0.21.3",
+      "sha": "07f786c2f871d230f9c93b5f351b4aa305ee1599"
+    }
+  },
+  "history_base_ref": "e232226d77b5faecc64cc618687b4d52d24ab1db",
+  "history_pathspecs": [
+    "*.py"
+  ],
+  "snapshot_pathspecs": [
+    "httpx"
+  ],
+  "breaking_commit": {
+    "sha": "6f5865f8605b2cf15872388c3d9bc3623bbf265e",
+    "date": "2021-11-22",
+    "subject": "Read upload files using `read(CHUNK_SIZE)` rather than `iter()`. (#1948)",
+    "touched_files": [
+      "httpx/_content.py",
+      "httpx/_multipart.py",
+      "tests/test_content.py"
+    ]
+  },
+  "ancestor_invariant_commit": {
+    "sha": "ff9813e84dab56f0f3c4ef3a159a4cce8c644a91",
+    "doc_id": "c00776",
+    "date": "2021-09-13",
+    "subject": "Transport API as plain `request -> response` method. (#1840)",
+    "invariant_file": "httpx/_types.py",
+    "invariant_summary": "SyncByteStream.read(self) -> bytes and AsyncByteStream.aread(self) -> bytes are 0-argument convenience methods, so duck-typing hasattr(stream, \"read\") and calling stream.read(CHUNK_SIZE) breaks every SyncByteStream/AsyncByteStream subclass."
+  },
+  "withheld_fix_commit": {
+    "sha": "b7dc0c3df68279ce89f016a69a41b27a2346d54d",
+    "date": "2022-01-06",
+    "subject": "Fix for stream uploads that subclass SyncByteStream/AsyncByteStream (#2016)",
+    "strictly_after_base_ref": true
+  },
+  "corpus_stats_at_base_ref": {
+    "commit_count": 787,
+    "snapshot_file_count": 23,
+    "estimated_prefix_tokens": 1466973,
+    "omitted_snapshot_files": 0
+  },
+  "pr_description": "Read upload files using `read(CHUNK_SIZE)` rather than `iter()`.\n* Cap upload chunk sizes\n* Use `.read` for file streaming, where possible\n* Direct iteration should not apply chunk sizes",
+  "pr_diff": "diff --git a/httpx/_content.py b/httpx/_content.py\nindex d7e8aa0..9032c1c 100644\n--- a/httpx/_content.py\n+++ b/httpx/_content.py\n@@ -38,6 +38,8 @@ class ByteStream(AsyncByteStream, SyncByteStream):\n \n \n class IteratorByteStream(SyncByteStream):\n+    CHUNK_SIZE = 65_536\n+\n     def __init__(self, stream: Iterable[bytes]):\n         self._stream = stream\n         self._is_stream_consumed = False\n@@ -48,11 +50,21 @@ class IteratorByteStream(SyncByteStream):\n             raise StreamConsumed()\n \n         self._is_stream_consumed = True\n-        for part in self._stream:\n-            yield part\n+        if hasattr(self._stream, \"read\"):\n+            # File-like interfaces should use 'read' directly.\n+            chunk = self._stream.read(self.CHUNK_SIZE)  # type: ignore\n+            while chunk:\n+                yield chunk\n+                chunk = self._stream.read(self.CHUNK_SIZE)  # type: ignore\n+        else:\n+            # Otherwise iterate.\n+            for part in self._stream:\n+                yield part\n \n \n class AsyncIteratorByteStream(AsyncByteStream):\n+    CHUNK_SIZE = 65_536\n+\n     def __init__(self, stream: AsyncIterable[bytes]):\n         self._stream = stream\n         self._is_stream_consumed = False\n@@ -63,8 +75,16 @@ class AsyncIteratorByteStream(AsyncByteStream):\n             raise StreamConsumed()\n \n         self._is_stream_consumed = True\n-        async for part in self._stream:\n-            yield part\n+        if hasattr(self._stream, \"aread\"):\n+            # File-like interfaces should use 'aread' directly.\n+            chunk = await self._stream.aread(self.CHUNK_SIZE)  # type: ignore\n+            while chunk:\n+                yield chunk\n+                chunk = await self._stream.aread(self.CHUNK_SIZE)  # type: ignore\n+        else:\n+            # Otherwise iterate.\n+            async for part in self._stream:\n+                yield part\n \n \n class UnattachedStream(AsyncByteStream, SyncByteStream):\ndiff --git a/httpx/_multipart.py b/httpx/_multipart.py\nindex 4dfb838..f05f02b 100644\n--- a/httpx/_multipart.py\n+++ b/httpx/_multipart.py\n@@ -71,6 +71,8 @@ class FileField:\n     A single file field item, within a multipart form field.\n     \"\"\"\n \n+    CHUNK_SIZE = 64 * 1024\n+\n     def __init__(self, name: str, value: FileTypes) -> None:\n         self.name = name\n \n@@ -142,8 +144,10 @@ class FileField:\n             self.file.seek(0)\n         self._consumed = True\n \n-        for chunk in self.file:\n+        chunk = self.file.read(self.CHUNK_SIZE)\n+        while chunk:\n             yield to_bytes(chunk)\n+            chunk = self.file.read(self.CHUNK_SIZE)\n \n     def render(self) -> typing.Iterator[bytes]:\n         yield self.render_headers()\ndiff --git a/tests/test_content.py b/tests/test_content.py\nindex 2a273a1..afd9103 100644\n--- a/tests/test_content.py\n+++ b/tests/test_content.py\n@@ -60,6 +60,31 @@ async def test_bytesio_content():\n     assert content == b\"Hello, world!\"\n \n \n+@pytest.mark.asyncio\n+async def test_async_bytesio_content():\n+    class AsyncBytesIO:\n+        def __init__(self, content):\n+            self._idx = 0\n+            self._content = content\n+\n+        async def aread(self, chunk_size: int):\n+            chunk = self._content[self._idx : self._idx + chunk_size]\n+            self._idx = self._idx + chunk_size\n+            return chunk\n+\n+        async def __aiter__(self):\n+            yield self._content  # pragma: nocover\n+\n+    headers, stream = encode_request(content=AsyncBytesIO(b\"Hello, world!\"))\n+    assert not isinstance(stream, typing.Iterable)\n+    assert isinstance(stream, typing.AsyncIterable)\n+\n+    content = b\"\".join([part async for part in stream])\n+\n+    assert headers == {\"Transfer-Encoding\": \"chunked\"}\n+    assert content == b\"Hello, world!\"\n+\n+\n @pytest.mark.asyncio\n async def test_iterator_content():\n     def hello_world():\n",
+  "pr_diff_prod_only": "diff --git a/httpx/_content.py b/httpx/_content.py\nindex d7e8aa0..9032c1c 100644\n--- a/httpx/_content.py\n+++ b/httpx/_content.py\n@@ -38,6 +38,8 @@ class ByteStream(AsyncByteStream, SyncByteStream):\n \n \n class IteratorByteStream(SyncByteStream):\n+    CHUNK_SIZE = 65_536\n+\n     def __init__(self, stream: Iterable[bytes]):\n         self._stream = stream\n         self._is_stream_consumed = False\n@@ -48,11 +50,21 @@ class IteratorByteStream(SyncByteStream):\n             raise StreamConsumed()\n \n         self._is_stream_consumed = True\n-        for part in self._stream:\n-            yield part\n+        if hasattr(self._stream, \"read\"):\n+            # File-like interfaces should use 'read' directly.\n+            chunk = self._stream.read(self.CHUNK_SIZE)  # type: ignore\n+            while chunk:\n+                yield chunk\n+                chunk = self._stream.read(self.CHUNK_SIZE)  # type: ignore\n+        else:\n+            # Otherwise iterate.\n+            for part in self._stream:\n+                yield part\n \n \n class AsyncIteratorByteStream(AsyncByteStream):\n+    CHUNK_SIZE = 65_536\n+\n     def __init__(self, stream: AsyncIterable[bytes]):\n         self._stream = stream\n         self._is_stream_consumed = False\n@@ -63,8 +75,16 @@ class AsyncIteratorByteStream(AsyncByteStream):\n             raise StreamConsumed()\n \n         self._is_stream_consumed = True\n-        async for part in self._stream:\n-            yield part\n+        if hasattr(self._stream, \"aread\"):\n+            # File-like interfaces should use 'aread' directly.\n+            chunk = await self._stream.aread(self.CHUNK_SIZE)  # type: ignore\n+            while chunk:\n+                yield chunk\n+                chunk = await self._stream.aread(self.CHUNK_SIZE)  # type: ignore\n+        else:\n+            # Otherwise iterate.\n+            async for part in self._stream:\n+                yield part\n \n \n class UnattachedStream(AsyncByteStream, SyncByteStream):\ndiff --git a/httpx/_multipart.py b/httpx/_multipart.py\nindex 4dfb838..f05f02b 100644\n--- a/httpx/_multipart.py\n+++ b/httpx/_multipart.py\n@@ -71,6 +71,8 @@ class FileField:\n     A single file field item, within a multipart form field.\n     \"\"\"\n \n+    CHUNK_SIZE = 64 * 1024\n+\n     def __init__(self, name: str, value: FileTypes) -> None:\n         self.name = name\n \n@@ -142,8 +144,10 @@ class FileField:\n             self.file.seek(0)\n         self._consumed = True\n \n-        for chunk in self.file:\n+        chunk = self.file.read(self.CHUNK_SIZE)\n+        while chunk:\n             yield to_bytes(chunk)\n+            chunk = self.file.read(self.CHUNK_SIZE)\n \n     def render(self) -> typing.Iterator[bytes]:\n         yield self.render_headers()\n",
+  "mechanical_verification": {
+    "offline": true,
+    "python": "3.11.17",
+    "test_code": "import httpx\n\nclass Data(httpx.SyncByteStream):\n    def __iter__(self):\n        yield b\"Hello\"\n        yield b\", \"\n        yield b\"world!\"\n\ndef test_sync_byte_stream_upload():\n    received = []\n    def handler(request: httpx.Request) -> httpx.Response:\n        received.append(request.read())\n        return httpx.Response(200, content=b\"ok\")\n\n    with httpx.Client(transport=httpx.MockTransport(handler)) as client:\n        resp = client.post(\"https://example.com/upload\", content=Data())\n    assert resp.status_code == 200\n    assert received == [b\"Hello, world!\"]\n",
+    "results": {
+      "0.21.1": {
+        "status": "PASS",
+        "returncode": 0
+      },
+      "0.21.2": {
+        "status": "FAIL",
+        "returncode": 1,
+        "error": "TypeError: SyncByteStream.read() takes 1 positional argument but 2 were given",
+        "location": "httpx/_content.py:55"
+      },
+      "0.21.3": {
+        "status": "PASS",
+        "returncode": 0
+      }
+    }
+  }
+}

@@ -1,0 +1,241 @@
+{
+  "benchmark": "chesterton_lineage",
+  "version": "1.0",
+  "selection_seed": "lineage-sealed-20261213-v1",
+  "total_questions": 12,
+  "repos": {
+    "httpx": {
+      "repo": "encode/httpx",
+      "repo_slug": "httpx",
+      "base_ref": "e347fb5e93b91f7cf63a575f595f33db8d90fe20",
+      "history_pathspecs": [
+        "*.py"
+      ],
+      "snapshot_pathspecs": [
+        "httpx"
+      ],
+      "prompt_cache_key": "review-httpx-e347fb5e",
+      "commit_count": 998,
+      "snapshot_file_count": 24,
+      "estimated_prefix_tokens": 1764303,
+      "prefix_sha256": "9d055656f635a6dc204385581f5ce15f7e1c6a89fb35b5b578ec48e7d82c7262"
+    },
+    "urllib3": {
+      "repo": "urllib3/urllib3",
+      "repo_slug": "urllib3",
+      "base_ref": "90afd7d87cb348c16094cc24493971324be928a0",
+      "history_pathspecs": [
+        "*.py"
+      ],
+      "snapshot_pathspecs": [
+        "src/urllib3"
+      ],
+      "prompt_cache_key": "review-urllib3-90afd7d8",
+      "commit_count": 2840,
+      "snapshot_file_count": 37,
+      "estimated_prefix_tokens": 2881274,
+      "prefix_sha256": "1a24ab4dd10844ee591eebbc9ea82d479f1d4330db5b36a888e63fd3bd93bad7"
+    }
+  },
+  "questions": [
+    {
+      "question_id": "httpx-lin-01",
+      "repo": "encode/httpx",
+      "repo_slug": "httpx",
+      "base_ref": "e347fb5e93b91f7cf63a575f595f33db8d90fe20",
+      "criterion_id": "no_proxy_prod_lines",
+      "prod_prefixes": [
+        "httpx/"
+      ],
+      "symbol_hints": [
+        "NO_PROXY",
+        "no_proxy",
+        "get_environment_proxies",
+        "httpx/_utils.py"
+      ],
+      "question": "List EVERY commit ID in this repository's history whose diff adds or removes at least one line (`+` or `-` line, excluding `+++`/`---` diff headers and unchanged context lines) in a production Python file under `httpx/` (excluding `tests/`) containing the exact whole-word identifier `NO_PROXY` or `no_proxy`."
+    },
+    {
+      "question_id": "httpx-lin-02",
+      "repo": "encode/httpx",
+      "repo_slug": "httpx",
+      "base_ref": "e347fb5e93b91f7cf63a575f595f33db8d90fe20",
+      "criterion_id": "netrc_auth_prod_lines",
+      "prod_prefixes": [
+        "httpx/"
+      ],
+      "symbol_hints": [
+        "NetRCAuth",
+        "httpx/_auth.py",
+        "httpx/__init__.py"
+      ],
+      "question": "List EVERY commit ID in this repository's history whose diff adds or removes at least one line (`+` or `-` line, excluding `+++`/`---` diff headers and unchanged context lines) in a production Python file under `httpx/` (excluding `tests/`) containing the exact case-sensitive identifier `NetRCAuth`."
+    },
+    {
+      "question_id": "httpx-lin-03",
+      "repo": "encode/httpx",
+      "repo_slug": "httpx",
+      "base_ref": "e347fb5e93b91f7cf63a575f595f33db8d90fe20",
+      "criterion_id": "function_auth_prod_lines",
+      "prod_prefixes": [
+        "httpx/"
+      ],
+      "symbol_hints": [
+        "FunctionAuth",
+        "httpx/_auth.py",
+        "httpx/_client.py",
+        "httpx/__init__.py"
+      ],
+      "question": "List EVERY commit ID in this repository's history whose diff adds or removes at least one line (`+` or `-` line, excluding `+++`/`---` diff headers and unchanged context lines) in a production Python file under `httpx/` (excluding `tests/`) containing the exact case-sensitive identifier `FunctionAuth`."
+    },
+    {
+      "question_id": "httpx-lin-04",
+      "repo": "encode/httpx",
+      "repo_slug": "httpx",
+      "base_ref": "e347fb5e93b91f7cf63a575f595f33db8d90fe20",
+      "criterion_id": "brotli_decoder_prod_lines",
+      "prod_prefixes": [
+        "httpx/"
+      ],
+      "symbol_hints": [
+        "BrotliDecoder",
+        "httpx/_decoders.py",
+        "brotlicffi"
+      ],
+      "question": "List EVERY commit ID in this repository's history whose diff adds or removes at least one line (`+` or `-` line, excluding `+++`/`---` diff headers and unchanged context lines) in a production Python file under `httpx/` (excluding `tests/`) containing the exact case-sensitive identifier `BrotliDecoder`."
+    },
+    {
+      "question_id": "httpx-lin-05",
+      "repo": "encode/httpx",
+      "repo_slug": "httpx",
+      "base_ref": "e347fb5e93b91f7cf63a575f595f33db8d90fe20",
+      "criterion_id": "url_pattern_prod_lines",
+      "prod_prefixes": [
+        "httpx/"
+      ],
+      "symbol_hints": [
+        "URLPattern",
+        "httpx/_utils.py",
+        "httpx/_client.py"
+      ],
+      "question": "List EVERY commit ID in this repository's history whose diff adds or removes at least one line (`+` or `-` line, excluding `+++`/`---` diff headers and unchanged context lines) in a production Python file under `httpx/` (excluding `tests/`) containing the exact case-sensitive identifier `URLPattern`."
+    },
+    {
+      "question_id": "httpx-lin-06",
+      "repo": "encode/httpx",
+      "repo_slug": "httpx",
+      "base_ref": "e347fb5e93b91f7cf63a575f595f33db8d90fe20",
+      "criterion_id": "unsupported_protocol_prod_lines",
+      "prod_prefixes": [
+        "httpx/"
+      ],
+      "symbol_hints": [
+        "UnsupportedProtocol",
+        "httpx/_exceptions.py",
+        "httpx/_transports/default.py",
+        "httpx/__init__.py"
+      ],
+      "question": "List EVERY commit ID in this repository's history whose diff adds or removes at least one line (`+` or `-` line, excluding `+++`/`---` diff headers and unchanged context lines) in a production Python file under `httpx/` (excluding `tests/`) containing the exact case-sensitive identifier `UnsupportedProtocol`."
+    },
+    {
+      "question_id": "urllib3-lin-01",
+      "repo": "urllib3/urllib3",
+      "repo_slug": "urllib3",
+      "base_ref": "90afd7d87cb348c16094cc24493971324be928a0",
+      "criterion_id": "zstd_decoder_prod_lines",
+      "prod_prefixes": [
+        "src/urllib3/",
+        "urllib3/"
+      ],
+      "symbol_hints": [
+        "ZstdDecoder",
+        "src/urllib3/response.py",
+        "zstd"
+      ],
+      "question": "List EVERY commit ID in this repository's history whose diff adds or removes at least one line (`+` or `-` line, excluding `+++`/`---` diff headers and unchanged context lines) in a production Python file under `urllib3/` or `src/urllib3/` (excluding `test/`) containing the exact case-sensitive identifier `ZstdDecoder`."
+    },
+    {
+      "question_id": "urllib3-lin-02",
+      "repo": "urllib3/urllib3",
+      "repo_slug": "urllib3",
+      "base_ref": "90afd7d87cb348c16094cc24493971324be928a0",
+      "criterion_id": "set_file_position_prod_lines",
+      "prod_prefixes": [
+        "src/urllib3/",
+        "urllib3/"
+      ],
+      "symbol_hints": [
+        "set_file_position",
+        "src/urllib3/util/request.py",
+        "src/urllib3/connectionpool.py"
+      ],
+      "question": "List EVERY commit ID in this repository's history whose diff adds or removes at least one line (`+` or `-` line, excluding `+++`/`---` diff headers and unchanged context lines) in a production Python file under `urllib3/` or `src/urllib3/` (excluding `test/`) containing the exact case-sensitive identifier `set_file_position`."
+    },
+    {
+      "question_id": "urllib3-lin-03",
+      "repo": "urllib3/urllib3",
+      "repo_slug": "urllib3",
+      "base_ref": "90afd7d87cb348c16094cc24493971324be928a0",
+      "criterion_id": "encode_multipart_formdata_def_lines",
+      "prod_prefixes": [
+        "src/urllib3/",
+        "urllib3/"
+      ],
+      "symbol_hints": [
+        "encode_multipart_formdata",
+        "src/urllib3/filepost.py"
+      ],
+      "question": "List EVERY commit ID in this repository's history whose diff adds or removes a function declaration line (`+` or `-` line, excluding `+++`/`---` diff headers and unchanged context lines) containing `def encode_multipart_formdata` in a production Python file under `urllib3/` or `src/urllib3/` (excluding `test/`)."
+    },
+    {
+      "question_id": "urllib3-lin-04",
+      "repo": "urllib3/urllib3",
+      "repo_slug": "urllib3",
+      "base_ref": "90afd7d87cb348c16094cc24493971324be928a0",
+      "criterion_id": "http_response_class_def_lines",
+      "prod_prefixes": [
+        "src/urllib3/",
+        "urllib3/"
+      ],
+      "symbol_hints": [
+        "HTTPResponse",
+        "src/urllib3/response.py",
+        "src/urllib3/connectionpool.py"
+      ],
+      "question": "List EVERY commit ID in this repository's history whose diff adds or removes a class declaration header line (`+` or `-` line, excluding `+++`/`---` diff headers and unchanged context lines) containing the exact whole-word token sequence `class HTTPResponse` (not subclasses with other names) in a production Python file under `urllib3/` or `src/urllib3/` (excluding `test/`)."
+    },
+    {
+      "question_id": "urllib3-lin-05",
+      "repo": "urllib3/urllib3",
+      "repo_slug": "urllib3",
+      "base_ref": "90afd7d87cb348c16094cc24493971324be928a0",
+      "criterion_id": "http_header_dict_class_def_lines",
+      "prod_prefixes": [
+        "src/urllib3/",
+        "urllib3/"
+      ],
+      "symbol_hints": [
+        "HTTPHeaderDict",
+        "src/urllib3/_collections.py"
+      ],
+      "question": "List EVERY commit ID in this repository's history whose diff adds or removes a class declaration header line (`+` or `-` line, excluding `+++`/`---` diff headers and unchanged context lines) containing the exact whole-word token sequence `class HTTPHeaderDict` (excluding other classes such as `HTTPHeaderDictItemView`) in a production Python file under `urllib3/` or `src/urllib3/` (excluding `test/`)."
+    },
+    {
+      "question_id": "urllib3-lin-06",
+      "repo": "urllib3/urllib3",
+      "repo_slug": "urllib3",
+      "base_ref": "90afd7d87cb348c16094cc24493971324be928a0",
+      "criterion_id": "recently_used_container_class_def_lines",
+      "prod_prefixes": [
+        "src/urllib3/",
+        "urllib3/"
+      ],
+      "symbol_hints": [
+        "RecentlyUsedContainer",
+        "src/urllib3/_collections.py",
+        "src/urllib3/poolmanager.py"
+      ],
+      "question": "List EVERY commit ID in this repository's history whose diff adds or removes a class declaration header line (`+` or `-` line, excluding `+++`/`---` diff headers and unchanged context lines) containing the exact whole-word token sequence `class RecentlyUsedContainer` in a production Python file under `urllib3/` or `src/urllib3/` (excluding `test/`)."
+    }
+  ]
+}

@@ -21,6 +21,11 @@ from .baselines import (
 from .corpus import load_code_archive, load_git_history, load_snapshot_at_ref
 from .retrieval import EmbeddingBackend, FastEmbedBackend, HybridRetriever, TfidfDenseBackend
 from .review import load_pr_diff, run_consultative_review
+from .review_bench import (
+    DEFAULT_REVIEW_FULL_CONTEXT_MAX_TOKENS,
+    replay_review_scores,
+    run_review_benchmark,
+)
 from .runner import HARD_STRATUM_RRF_THRESHOLD, VALID_ARMS, replay_scores, run_benchmark
 from .savant_client import SavantClient, SavantConfig
 from .verifier import DEFAULT_VERIFY_TIMEOUT_S, verify_regression_commit
@@ -169,6 +174,70 @@ def _build_parser() -> argparse.ArgumentParser:
     p_ver.add_argument("--fix-sha", default=None, help="Extract test-only patch from fix_sha.")
     p_ver.add_argument("--timeout", type=float, default=DEFAULT_VERIFY_TIMEOUT_S)
     p_ver.add_argument("--out", type=Path, default=None)
+
+    # 7. review-bench (Controlled PR regression-review benchmark)
+    p_rb = sub.add_parser(
+        "review-bench",
+        help="Run controlled Chesterton Replay PR-review benchmark (Arms A, B, C, HEAD).",
+    )
+    p_rb.add_argument(
+        "--manifest",
+        type=Path,
+        default=Path("manifests/review_pairs_manifest.json"),
+        help="Path to review_pairs_manifest.json.",
+    )
+    p_rb.add_argument(
+        "--sealed-answers",
+        type=Path,
+        default=Path("artifacts/review_sealed_answers.json"),
+        help="Optional review_sealed_answers.json path.",
+    )
+    p_rb.add_argument(
+        "--arms",
+        default="A,B,C,HEAD",
+        help="Comma-separated arms from: A,B,C,HEAD.",
+    )
+    p_rb.add_argument("--run-id", default=None, help="Run ID for receipt filename.")
+    p_rb.add_argument("--receipts-dir", type=Path, default=Path("artifacts/receipts"))
+    p_rb.add_argument("--repos-root", type=Path, default=None)
+    p_rb.add_argument("--effort", choices=["low", "high", "max"], default="high")
+    p_rb.add_argument(
+        "--max-tokens",
+        type=int,
+        default=DEFAULT_REVIEW_FULL_CONTEXT_MAX_TOKENS,
+        help="Full-context window budget (default 3.75M).",
+    )
+    p_rb.add_argument("--short-budget", type=int, default=DEFAULT_SHORT_CONTEXT_BUDGET)
+    p_rb.add_argument("--max-turns", type=int, default=DEFAULT_ARM_C_MAX_TURNS)
+    p_rb.add_argument(
+        "--fastembed",
+        action="store_true",
+        help="Use ONNX FastEmbed (BAAI/bge-small-en-v1.5); default for review-bench.",
+    )
+    p_rb.add_argument(
+        "--allow-tfidf-test",
+        action="store_true",
+        help="Allow TF-IDF fallback ONLY for offline unit tests.",
+    )
+
+    # 8. review-replay (100% keyless score replay for review-bench receipts)
+    p_rr = sub.add_parser(
+        "review-replay",
+        help="Keyless score replay from review-bench JSONL receipts and sealed answers.",
+    )
+    p_rr.add_argument("--receipts", type=Path, required=True, help="JSONL receipts file.")
+    p_rr.add_argument(
+        "--sealed-answers",
+        type=Path,
+        default=Path("artifacts/review_sealed_answers.json"),
+        help="Sealed review answers JSON file.",
+    )
+    p_rr.add_argument(
+        "--config-fingerprint",
+        default=None,
+        help="Optional config fingerprint filter to isolate receipts.",
+    )
+    p_rr.add_argument("--out", type=Path, default=None)
 
     return parser
 
@@ -377,6 +446,53 @@ def main(argv: list[str] | None = None) -> int:
                 "stopped_by_cutoff": summary.stopped_by_cutoff,
             }
         )
+        return 0
+
+    if args.cmd == "review-bench":
+        if args.fastembed and args.allow_tfidf_test:
+            raise SystemExit("Error: cannot combine --fastembed and --allow-tfidf-test.")
+        arms = [a.strip() for a in args.arms.split(",") if a.strip()]
+        run_id = args.run_id or dt.datetime.now(dt.UTC).strftime("review-%Y%m%d-%H%M%S")
+        client = SavantClient(SavantConfig.from_env())
+        rev_embedder: EmbeddingBackend = (
+            TfidfDenseBackend() if args.allow_tfidf_test else FastEmbedBackend()
+        )
+        rb_summary = run_review_benchmark(
+            client,
+            manifest_path=args.manifest,
+            run_id=run_id,
+            receipts_dir=args.receipts_dir,
+            sealed_answers_path=args.sealed_answers,
+            arms=arms,
+            repos_root=args.repos_root,
+            reasoning_effort=args.effort,
+            embedder=rev_embedder,
+            allow_tfidf_test=args.allow_tfidf_test,
+            max_window_tokens=args.max_tokens,
+            short_context_budget=args.short_budget,
+            arm_c_max_turns=args.max_turns,
+        )
+        _emit_json(
+            {
+                "run_id": rb_summary.run_id,
+                "receipts_path": str(rb_summary.receipts_path),
+                "arms": rb_summary.arms,
+                "total_prs": rb_summary.total_prs,
+                "executed_calls": rb_summary.executed_calls,
+                "skipped_resumed": rb_summary.skipped_resumed,
+                "errors": rb_summary.errors,
+                "stopped_by_cutoff": rb_summary.stopped_by_cutoff,
+            }
+        )
+        return 0
+
+    if args.cmd == "review-replay":
+        rev_scores = replay_review_scores(
+            args.receipts,
+            args.sealed_answers,
+            config_fingerprint=args.config_fingerprint,
+        )
+        _emit_json(rev_scores, args.out)
         return 0
 
     return 1

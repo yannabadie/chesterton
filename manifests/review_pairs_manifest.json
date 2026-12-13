@@ -1,0 +1,354 @@
+{
+  "benchmark": "chesterton_replay_review",
+  "version": "1.0",
+  "shuffle_seed": 20261213,
+  "total_prs": 24,
+  "repos": {
+    "httpx": {
+      "repo": "encode/httpx",
+      "repo_slug": "httpx",
+      "base_ref": "e347fb5e93b91f7cf63a575f595f33db8d90fe20",
+      "history_pathspecs": [
+        "*.py"
+      ],
+      "snapshot_pathspecs": [
+        "httpx"
+      ],
+      "prompt_cache_key": "review-httpx-e347fb5e",
+      "commit_count": 998,
+      "snapshot_file_count": 24,
+      "estimated_prefix_tokens": 1764303,
+      "prefix_sha256": "9d055656f635a6dc204385581f5ce15f7e1c6a89fb35b5b578ec48e7d82c7262"
+    },
+    "urllib3": {
+      "repo": "urllib3/urllib3",
+      "repo_slug": "urllib3",
+      "base_ref": "90afd7d87cb348c16094cc24493971324be928a0",
+      "history_pathspecs": [
+        "*.py"
+      ],
+      "snapshot_pathspecs": [
+        "src/urllib3"
+      ],
+      "prompt_cache_key": "review-urllib3-90afd7d8",
+      "commit_count": 2840,
+      "snapshot_file_count": 37,
+      "estimated_prefix_tokens": 2881274,
+      "prefix_sha256": "1a24ab4dd10844ee591eebbc9ea82d479f1d4330db5b36a888e63fd3bd93bad7"
+    }
+  },
+  "prs": [
+    {
+      "pr_id": "pr-01",
+      "repo": "encode/httpx",
+      "repo_slug": "httpx",
+      "base_ref": "e347fb5e93b91f7cf63a575f595f33db8d90fe20",
+      "touched_files": [
+        "httpx/_client.py"
+      ],
+      "pr_title": "Streamline header merging in BaseClient._merge_headers",
+      "pr_description": "Streamline header merging in BaseClient._merge_headers\n\nSkip extra intermediate updates when request headers are None and apply incoming header entries directly onto the copied client headers.",
+      "pr_diff": "diff --git a/httpx/_client.py b/httpx/_client.py\nindex 13cd933..f04166a 100644\n--- a/httpx/_client.py\n+++ b/httpx/_client.py\n@@ -427,7 +427,9 @@ class BaseClient:\n         to create the headers used for the outgoing request.\n         \"\"\"\n         merged_headers = Headers(self.headers)\n-        merged_headers.update(headers)\n+        if headers is not None:\n+            for key, value in Headers(headers).multi_items():\n+                merged_headers[key] = value\n         return merged_headers\n \n     def _merge_queryparams(\n",
+      "diff_lines": 15
+    },
+    {
+      "pr_id": "pr-02",
+      "repo": "encode/httpx",
+      "repo_slug": "httpx",
+      "base_ref": "e347fb5e93b91f7cf63a575f595f33db8d90fe20",
+      "touched_files": [
+        "httpx/_urls.py"
+      ],
+      "pr_title": "Extract shared userinfo decoding helper on URL",
+      "pr_description": "Extract shared userinfo decoding helper on URL\n\nDeduplicate the `userinfo.partition(':')` and decoding logic shared by `URL.username` and `URL.password` into a small internal helper.",
+      "pr_diff": "diff --git a/httpx/_urls.py b/httpx/_urls.py\nindex 301d087..d98528c 100644\n--- a/httpx/_urls.py\n+++ b/httpx/_urls.py\n@@ -147,14 +147,17 @@ class URL:\n         \"\"\"\n         return self._uri_reference.userinfo.encode(\"ascii\")\n \n+    def _split_userinfo(self) -> tuple[str, str]:\n+        user, _, pwd = self._uri_reference.userinfo.partition(\":\")\n+        return unquote(user), unquote(pwd)\n+\n     @property\n     def username(self) -> str:\n         \"\"\"\n         The URL username as a string, with URL decoding applied.\n         For example: \"jo@email.com\"\n         \"\"\"\n-        userinfo = self._uri_reference.userinfo\n-        return unquote(userinfo.partition(\":\")[0])\n+        return self._split_userinfo()[0]\n \n     @property\n     def password(self) -> str:\n@@ -162,8 +165,7 @@ class URL:\n         The URL password as a string, with URL decoding applied.\n         For example: \"a secret\"\n         \"\"\"\n-        userinfo = self._uri_reference.userinfo\n-        return unquote(userinfo.partition(\":\")[2])\n+        return self._split_userinfo()[1]\n \n     @property\n     def host(self) -> str:\n",
+      "diff_lines": 34
+    },
+    {
+      "pr_id": "pr-03",
+      "repo": "encode/httpx",
+      "repo_slug": "httpx",
+      "base_ref": "e347fb5e93b91f7cf63a575f595f33db8d90fe20",
+      "touched_files": [
+        "httpx/_client.py"
+      ],
+      "pr_title": "Simplify cross-origin header stripping in BaseClient._redirect_headers",
+      "pr_description": "Simplify cross-origin header stripping in BaseClient._redirect_headers\n\nRemove the scheme-upgrade special case when stripping `Authorization` on cross-origin redirects so origin checks rely solely on `_same_origin`.",
+      "pr_diff": "diff --git a/httpx/_client.py b/httpx/_client.py\nindex 13cd933..d1159f7 100644\n--- a/httpx/_client.py\n+++ b/httpx/_client.py\n@@ -550,10 +550,8 @@ class BaseClient:\n         headers = Headers(request.headers)\n \n         if not _same_origin(url, request.url):\n-            if not _is_https_redirect(request.url, url):\n-                # Strip Authorization headers when responses are redirected\n-                # away from the origin. (Except for direct HTTP to HTTPS redirects.)\n-                headers.pop(\"Authorization\", None)\n+            # Strip Authorization headers when responses are redirected away from the origin.\n+            headers.pop(\"Authorization\", None)\n \n             # Update the Host header.\n             headers[\"Host\"] = url.netloc.decode(\"ascii\")\n",
+      "diff_lines": 17
+    },
+    {
+      "pr_id": "pr-04",
+      "repo": "encode/httpx",
+      "repo_slug": "httpx",
+      "base_ref": "e347fb5e93b91f7cf63a575f595f33db8d90fe20",
+      "touched_files": [
+        "httpx/_urls.py"
+      ],
+      "pr_title": "Extract shared userinfo partition helper on URL",
+      "pr_description": "Extract shared userinfo partition helper on URL\n\nDeduplicate the `userinfo.partition(':')` lookup shared by `URL.username` and `URL.password` into a small internal helper.",
+      "pr_diff": "diff --git a/httpx/_urls.py b/httpx/_urls.py\nindex 301d087..737fed6 100644\n--- a/httpx/_urls.py\n+++ b/httpx/_urls.py\n@@ -147,23 +147,25 @@ class URL:\n         \"\"\"\n         return self._uri_reference.userinfo.encode(\"ascii\")\n \n+    def _split_userinfo(self) -> tuple[str, str]:\n+        user, _, pwd = self._uri_reference.userinfo.partition(\":\")\n+        return user, pwd\n+\n     @property\n     def username(self) -> str:\n         \"\"\"\n-        The URL username as a string, with URL decoding applied.\n+        The URL username as a string.\n         For example: \"jo@email.com\"\n         \"\"\"\n-        userinfo = self._uri_reference.userinfo\n-        return unquote(userinfo.partition(\":\")[0])\n+        return self._split_userinfo()[0]\n \n     @property\n     def password(self) -> str:\n         \"\"\"\n-        The URL password as a string, with URL decoding applied.\n+        The URL password as a string.\n         For example: \"a secret\"\n         \"\"\"\n-        userinfo = self._uri_reference.userinfo\n-        return unquote(userinfo.partition(\":\")[2])\n+        return self._split_userinfo()[1]\n \n     @property\n     def host(self) -> str:\n",
+      "diff_lines": 36
+    },
+    {
+      "pr_id": "pr-05",
+      "repo": "encode/httpx",
+      "repo_slug": "httpx",
+      "base_ref": "e347fb5e93b91f7cf63a575f595f33db8d90fe20",
+      "touched_files": [
+        "httpx/_urls.py"
+      ],
+      "pr_title": "Guard against ambiguous multi-'@' authorities in URL.__init__",
+      "pr_description": "Guard against ambiguous multi-'@' authorities in URL.__init__\n\nValidate incoming string URLs in `URL.__init__` so authorities with multiple `@` separators fail fast with `InvalidURL` before parsing.",
+      "pr_diff": "diff --git a/httpx/_urls.py b/httpx/_urls.py\nindex 301d087..1cf52fb 100644\n--- a/httpx/_urls.py\n+++ b/httpx/_urls.py\n@@ -5,6 +5,7 @@ from urllib.parse import parse_qs, unquote, urlencode\n \n import idna\n \n+from ._exceptions import InvalidURL\n from ._types import QueryParamTypes\n from ._urlparse import urlparse\n from ._utils import primitive_value_to_str\n@@ -114,6 +115,10 @@ class URL:\n                 kwargs[\"query\"] = None if not params else str(QueryParams(params))\n \n         if isinstance(url, str):\n+            if \"://\" in url:\n+                authority = url.split(\"://\", 1)[1].split(\"/\", 1)[0].split(\"?\", 1)[0].split(\"#\", 1)[0]\n+                if authority.count(\"@\") > 1:\n+                    raise InvalidURL(\"Ambiguous '@' separator in URL authority\")\n             self._uri_reference = urlparse(url, **kwargs)\n         elif isinstance(url, URL):\n             self._uri_reference = url._uri_reference.copy_with(**kwargs)\n",
+      "diff_lines": 23
+    },
+    {
+      "pr_id": "pr-06",
+      "repo": "encode/httpx",
+      "repo_slug": "httpx",
+      "base_ref": "e347fb5e93b91f7cf63a575f595f33db8d90fe20",
+      "touched_files": [
+        "httpx/_client.py"
+      ],
+      "pr_title": "Short-circuit None headers in BaseClient._merge_headers",
+      "pr_description": "Short-circuit None headers in BaseClient._merge_headers\n\nAvoid calling `update(None)` when no per-request headers are passed to `BaseClient._merge_headers`.",
+      "pr_diff": "diff --git a/httpx/_client.py b/httpx/_client.py\nindex 13cd933..ba29ede 100644\n--- a/httpx/_client.py\n+++ b/httpx/_client.py\n@@ -427,7 +427,8 @@ class BaseClient:\n         to create the headers used for the outgoing request.\n         \"\"\"\n         merged_headers = Headers(self.headers)\n-        merged_headers.update(headers)\n+        if headers is not None:\n+            merged_headers.update(headers)\n         return merged_headers\n \n     def _merge_queryparams(\n",
+      "diff_lines": 14
+    },
+    {
+      "pr_id": "pr-07",
+      "repo": "encode/httpx",
+      "repo_slug": "httpx",
+      "base_ref": "e347fb5e93b91f7cf63a575f595f33db8d90fe20",
+      "touched_files": [
+        "httpx/_client.py"
+      ],
+      "pr_title": "Refactor environment proxy map construction in BaseClient._get_proxy_map",
+      "pr_description": "Refactor environment proxy map construction in BaseClient._get_proxy_map\n\nBuild `proxy_map` with an explicit loop in `_get_proxy_map` for readability while preserving all environment mount keys unchanged.",
+      "pr_diff": "diff --git a/httpx/_client.py b/httpx/_client.py\nindex 13cd933..425448e 100644\n--- a/httpx/_client.py\n+++ b/httpx/_client.py\n@@ -241,10 +241,10 @@ class BaseClient:\n     ) -> dict[str, Proxy | None]:\n         if proxy is None:\n             if allow_env_proxies:\n-                return {\n-                    key: None if url is None else Proxy(url=url)\n-                    for key, url in get_environment_proxies().items()\n-                }\n+                proxy_map: dict[str, Proxy | None] = {}\n+                for key, url in get_environment_proxies().items():\n+                    proxy_map[key] = None if url is None else Proxy(url=url)\n+                return proxy_map\n             return {}\n         else:\n             proxy = Proxy(url=proxy) if isinstance(proxy, (str, URL)) else proxy\n",
+      "diff_lines": 19
+    },
+    {
+      "pr_id": "pr-08",
+      "repo": "encode/httpx",
+      "repo_slug": "httpx",
+      "base_ref": "e347fb5e93b91f7cf63a575f595f33db8d90fe20",
+      "touched_files": [
+        "httpx/_urls.py"
+      ],
+      "pr_title": "Guard against non-string/non-URL early in URL.__init__",
+      "pr_description": "Guard against non-string/non-URL early in URL.__init__\n\nValidate the type of `url` before inspecting keyword overrides in `URL.__init__`.",
+      "pr_diff": "diff --git a/httpx/_urls.py b/httpx/_urls.py\nindex 301d087..ae60376 100644\n--- a/httpx/_urls.py\n+++ b/httpx/_urls.py\n@@ -113,15 +113,15 @@ class URL:\n                 params = kwargs.pop(\"params\")\n                 kwargs[\"query\"] = None if not params else str(QueryParams(params))\n \n-        if isinstance(url, str):\n-            self._uri_reference = urlparse(url, **kwargs)\n-        elif isinstance(url, URL):\n-            self._uri_reference = url._uri_reference.copy_with(**kwargs)\n-        else:\n+        if not isinstance(url, (str, URL)):\n             raise TypeError(\n                 \"Invalid type for url.  Expected str or httpx.URL,\"\n                 f\" got {type(url)}: {url!r}\"\n             )\n+        if isinstance(url, str):\n+            self._uri_reference = urlparse(url, **kwargs)\n+        else:\n+            self._uri_reference = url._uri_reference.copy_with(**kwargs)\n \n     @property\n     def scheme(self) -> str:\n",
+      "diff_lines": 25
+    },
+    {
+      "pr_id": "pr-09",
+      "repo": "encode/httpx",
+      "repo_slug": "httpx",
+      "base_ref": "e347fb5e93b91f7cf63a575f595f33db8d90fe20",
+      "touched_files": [
+        "httpx/_client.py"
+      ],
+      "pr_title": "Canonicalize NO_PROXY mount keys in BaseClient._get_proxy_map",
+      "pr_description": "Canonicalize NO_PROXY mount keys in BaseClient._get_proxy_map\n\nEnsure all environment proxy bypass entries (`url is None`) use a consistent wildcard host pattern `all://*<host>` when building the client proxy map.",
+      "pr_diff": "diff --git a/httpx/_client.py b/httpx/_client.py\nindex 13cd933..4737b76 100644\n--- a/httpx/_client.py\n+++ b/httpx/_client.py\n@@ -241,10 +241,15 @@ class BaseClient:\n     ) -> dict[str, Proxy | None]:\n         if proxy is None:\n             if allow_env_proxies:\n-                return {\n-                    key: None if url is None else Proxy(url=url)\n-                    for key, url in get_environment_proxies().items()\n-                }\n+                proxy_map: dict[str, Proxy | None] = {}\n+                for key, url in get_environment_proxies().items():\n+                    if url is None:\n+                        if key.startswith(\"all://\") and not key.startswith(\"all://*\"):\n+                            key = \"all://*\" + key[len(\"all://\") :]\n+                        proxy_map[key] = None\n+                    else:\n+                        proxy_map[key] = Proxy(url=url)\n+                return proxy_map\n             return {}\n         else:\n             proxy = Proxy(url=proxy) if isinstance(proxy, (str, URL)) else proxy\n",
+      "diff_lines": 24
+    },
+    {
+      "pr_id": "pr-10",
+      "repo": "encode/httpx",
+      "repo_slug": "httpx",
+      "base_ref": "e347fb5e93b91f7cf63a575f595f33db8d90fe20",
+      "touched_files": [
+        "httpx/_client.py"
+      ],
+      "pr_title": "Clarify cross-origin redirect header condition in BaseClient._redirect_headers",
+      "pr_description": "Clarify cross-origin redirect header condition in BaseClient._redirect_headers\n\nCombine the cross-origin Authorization check into a local boolean variable for readability in `_redirect_headers`.",
+      "pr_diff": "diff --git a/httpx/_client.py b/httpx/_client.py\nindex 13cd933..73ac5d8 100644\n--- a/httpx/_client.py\n+++ b/httpx/_client.py\n@@ -550,9 +550,8 @@ class BaseClient:\n         headers = Headers(request.headers)\n \n         if not _same_origin(url, request.url):\n-            if not _is_https_redirect(request.url, url):\n-                # Strip Authorization headers when responses are redirected\n-                # away from the origin. (Except for direct HTTP to HTTPS redirects.)\n+            strip_auth = not _is_https_redirect(request.url, url)\n+            if strip_auth:\n                 headers.pop(\"Authorization\", None)\n \n             # Update the Host header.\n",
+      "diff_lines": 16
+    },
+    {
+      "pr_id": "pr-11",
+      "repo": "encode/httpx",
+      "repo_slug": "httpx",
+      "base_ref": "e347fb5e93b91f7cf63a575f595f33db8d90fe20",
+      "touched_files": [
+        "httpx/_models.py"
+      ],
+      "pr_title": "Skip multipart boundary lookup for non-multipart Request bodies",
+      "pr_description": "Skip multipart boundary lookup for non-multipart Request bodies\n\nAvoid parsing a multipart boundary from Content-Type when `files` is None during `Request.__init__`.",
+      "pr_diff": "diff --git a/httpx/_models.py b/httpx/_models.py\nindex 2cc8632..29d1569 100644\n--- a/httpx/_models.py\n+++ b/httpx/_models.py\n@@ -404,17 +404,20 @@ class Request:\n             Cookies(cookies).set_cookie_header(self)\n \n         if stream is None:\n-            content_type: str | None = self.headers.get(\"content-type\")\n+            boundary: bytes | None = None\n+            if files is not None:\n+                content_type: str | None = self.headers.get(\"content-type\")\n+                boundary = get_multipart_boundary_from_content_type(\n+                    content_type=content_type.encode(self.headers.encoding)\n+                    if content_type\n+                    else None\n+                )\n             headers, stream = encode_request(\n                 content=content,\n                 data=data,\n                 files=files,\n                 json=json,\n-                boundary=get_multipart_boundary_from_content_type(\n-                    content_type=content_type.encode(self.headers.encoding)\n-                    if content_type\n-                    else None\n-                ),\n+                boundary=boundary,\n             )\n             self._prepare(headers)\n             self.stream = stream\n",
+      "diff_lines": 31
+    },
+    {
+      "pr_id": "pr-12",
+      "repo": "encode/httpx",
+      "repo_slug": "httpx",
+      "base_ref": "e347fb5e93b91f7cf63a575f595f33db8d90fe20",
+      "touched_files": [
+        "httpx/_models.py"
+      ],
+      "pr_title": "Add direct JSON body fast path in Request.__init__",
+      "pr_description": "Add direct JSON body fast path in Request.__init__\n\nAvoid multipart boundary parsing and generic content dispatch when a Request is constructed with only the `json` keyword argument.",
+      "pr_diff": "diff --git a/httpx/_models.py b/httpx/_models.py\nindex 2cc8632..49ffbbb 100644\n--- a/httpx/_models.py\n+++ b/httpx/_models.py\n@@ -404,18 +404,26 @@ class Request:\n             Cookies(cookies).set_cookie_header(self)\n \n         if stream is None:\n-            content_type: str | None = self.headers.get(\"content-type\")\n-            headers, stream = encode_request(\n-                content=content,\n-                data=data,\n-                files=files,\n-                json=json,\n-                boundary=get_multipart_boundary_from_content_type(\n-                    content_type=content_type.encode(self.headers.encoding)\n-                    if content_type\n-                    else None\n-                ),\n-            )\n+            if json is not None and content is None and data is None and files is None:\n+                body = jsonlib.dumps(json).encode(\"utf-8\")\n+                headers = {\n+                    \"Content-Length\": str(len(body)),\n+                    \"Content-Type\": \"application/json\",\n+                }\n+                stream = ByteStream(body)\n+            else:\n+                content_type: str | None = self.headers.get(\"content-type\")\n+                headers, stream = encode_request(\n+                    content=content,\n+                    data=data,\n+                    files=files,\n+                    json=json,\n+                    boundary=get_multipart_boundary_from_content_type(\n+                        content_type=content_type.encode(self.headers.encoding)\n+                        if content_type\n+                        else None\n+                    ),\n+                )\n             self._prepare(headers)\n             self.stream = stream\n             # Load the request body, except for streaming content.\n",
+      "diff_lines": 43
+    },
+    {
+      "pr_id": "pr-13",
+      "repo": "urllib3/urllib3",
+      "repo_slug": "urllib3",
+      "base_ref": "90afd7d87cb348c16094cc24493971324be928a0",
+      "touched_files": [
+        "src/urllib3/poolmanager.py"
+      ],
+      "pr_title": "Use pop-and-reinsert in PoolManager.connection_from_pool_key",
+      "pr_description": "Use pop-and-reinsert in PoolManager.connection_from_pool_key\n\nAvoid separate lookup and LRU update in `connection_from_pool_key` by popping the existing pool entry and reinserting it at the tail of `self.pools`.",
+      "pr_diff": "diff --git a/src/urllib3/poolmanager.py b/src/urllib3/poolmanager.py\nindex 35b96927..aae85c9c 100644\n--- a/src/urllib3/poolmanager.py\n+++ b/src/urllib3/poolmanager.py\n@@ -367,8 +367,9 @@ class PoolManager(RequestMethods):\n         with self.pools.lock:\n             # If the scheme, host, or port doesn't match existing open\n             # connections, open a new ConnectionPool.\n-            pool = self.pools.get(pool_key)\n-            if pool:\n+            pool = self.pools.pop(pool_key, None)\n+            if pool is not None:\n+                self.pools[pool_key] = pool\n                 return pool\n \n             # Make a fresh ConnectionPool of the desired type\n",
+      "diff_lines": 16
+    },
+    {
+      "pr_id": "pr-14",
+      "repo": "urllib3/urllib3",
+      "repo_slug": "urllib3",
+      "base_ref": "90afd7d87cb348c16094cc24493971324be928a0",
+      "touched_files": [
+        "src/urllib3/connection.py"
+      ],
+      "pr_title": "Simplify hostname forwarding in connection._match_hostname",
+      "pr_description": "Simplify hostname forwarding in connection._match_hostname\n\nPass `asserted_hostname` directly into `match_hostname` in `_match_hostname` and remove the redundant pre-stripping check.",
+      "pr_diff": "diff --git a/src/urllib3/connection.py b/src/urllib3/connection.py\nindex 1fe87a71..1afb92b7 100644\n--- a/src/urllib3/connection.py\n+++ b/src/urllib3/connection.py\n@@ -1159,13 +1159,6 @@ def _match_hostname(\n     asserted_hostname: str,\n     hostname_checks_common_name: bool = False,\n ) -> None:\n-    # Our upstream implementation of ssl.match_hostname()\n-    # only applies this normalization to IP addresses so it doesn't\n-    # match DNS SANs so we do the same thing!\n-    stripped_hostname = asserted_hostname.strip(\"[]\")\n-    if is_ipaddress(stripped_hostname):\n-        asserted_hostname = stripped_hostname\n-\n     try:\n         match_hostname(cert, asserted_hostname, hostname_checks_common_name)\n     except CertificateError as e:\n",
+      "diff_lines": 18
+    },
+    {
+      "pr_id": "pr-15",
+      "repo": "urllib3/urllib3",
+      "repo_slug": "urllib3",
+      "base_ref": "90afd7d87cb348c16094cc24493971324be928a0",
+      "touched_files": [
+        "src/urllib3/util/retry.py"
+      ],
+      "pr_title": "Use min() clamp in Retry.parse_retry_after",
+      "pr_description": "Use min() clamp in Retry.parse_retry_after\n\nSimplify the upper-bound check in `Retry.parse_retry_after` using `min()`.",
+      "pr_diff": "diff --git a/src/urllib3/util/retry.py b/src/urllib3/util/retry.py\nindex 9c98053a..8c18b3f4 100644\n--- a/src/urllib3/util/retry.py\n+++ b/src/urllib3/util/retry.py\n@@ -360,12 +360,7 @@ class Retry:\n             seconds = retry_date - time.time()\n \n         seconds = max(seconds, 0)\n-\n-        # Check the seconds do not exceed the specified maximum\n-        if seconds > self.retry_after_max:\n-            seconds = self.retry_after_max\n-\n-        return seconds\n+        return min(seconds, self.retry_after_max)\n \n     def get_retry_after(self, response: BaseHTTPResponse) -> float | None:\n         \"\"\"Get the value of Retry-After in seconds.\"\"\"\n",
+      "diff_lines": 18
+    },
+    {
+      "pr_id": "pr-16",
+      "repo": "urllib3/urllib3",
+      "repo_slug": "urllib3",
+      "base_ref": "90afd7d87cb348c16094cc24493971324be928a0",
+      "touched_files": [
+        "src/urllib3/connectionpool.py"
+      ],
+      "pr_title": "Avoid extra dict allocation when stripping redirect headers in connectionpool",
+      "pr_description": "Avoid extra dict allocation when stripping redirect headers in connectionpool\n\nRemove matching headers directly from `headers` during cross-host redirects instead of allocating an intermediate `new_headers` copy.",
+      "pr_diff": "diff --git a/src/urllib3/connectionpool.py b/src/urllib3/connectionpool.py\nindex 1c8a5659..e4ce8e7f 100644\n--- a/src/urllib3/connectionpool.py\n+++ b/src/urllib3/connectionpool.py\n@@ -911,11 +911,9 @@ class HTTPConnectionPool(ConnectionPool, RequestMethods):\n             if retries.remove_headers_on_redirect and not self.is_same_host(\n                 redirect_location\n             ):\n-                new_headers = headers.copy()  # type: ignore[union-attr]\n-                for header in headers:\n+                for header in list(headers):\n                     if header.lower() in retries.remove_headers_on_redirect:\n-                        new_headers.pop(header, None)\n-                headers = new_headers\n+                        headers.pop(header, None)  # type: ignore[union-attr]\n \n             try:\n                 retries = retries.increment(method, url, response=response, _pool=self)\n",
+      "diff_lines": 18
+    },
+    {
+      "pr_id": "pr-17",
+      "repo": "urllib3/urllib3",
+      "repo_slug": "urllib3",
+      "base_ref": "90afd7d87cb348c16094cc24493971324be928a0",
+      "touched_files": [
+        "src/urllib3/util/retry.py"
+      ],
+      "pr_title": "Fast-path numeric Retry-After parsing in Retry.parse_retry_after",
+      "pr_description": "Fast-path numeric Retry-After parsing in Retry.parse_retry_after\n\nReturn directly for integer `Retry-After` headers in `Retry.parse_retry_after` instead of falling through the date-parsing branch.",
+      "pr_diff": "diff --git a/src/urllib3/util/retry.py b/src/urllib3/util/retry.py\nindex 9c98053a..2df2f4b5 100644\n--- a/src/urllib3/util/retry.py\n+++ b/src/urllib3/util/retry.py\n@@ -347,7 +347,7 @@ class Retry:\n         seconds: float\n         # Whitespace: https://tools.ietf.org/html/rfc7230#section-3.2.4\n         if re.match(r\"^\\s*[0-9]+\\s*$\", retry_after):\n-            seconds = int(retry_after)\n+            return int(retry_after)\n         else:\n             retry_date_tuple = email.utils.parsedate_tz(retry_after)\n             if retry_date_tuple is None:\n",
+      "diff_lines": 13
+    },
+    {
+      "pr_id": "pr-18",
+      "repo": "urllib3/urllib3",
+      "repo_slug": "urllib3",
+      "base_ref": "90afd7d87cb348c16094cc24493971324be928a0",
+      "touched_files": [
+        "src/urllib3/_request_methods.py"
+      ],
+      "pr_title": "Normalize request headers consistently in RequestMethods.request",
+      "pr_description": "Normalize request headers consistently in RequestMethods.request\n\nConvert incoming `headers` mappings to `HTTPHeaderDict` once at the start of `RequestMethods.request` so downstream encoding paths receive a uniform type.",
+      "pr_diff": "diff --git a/src/urllib3/_request_methods.py b/src/urllib3/_request_methods.py\nindex 297c271b..2cf0e0e3 100644\n--- a/src/urllib3/_request_methods.py\n+++ b/src/urllib3/_request_methods.py\n@@ -116,6 +116,9 @@ class RequestMethods:\n                 \"request got values for both 'body' and 'json' parameters which are mutually exclusive\"\n             )\n \n+        if headers is not None and not isinstance(headers, HTTPHeaderDict):\n+            headers = HTTPHeaderDict(headers)\n+\n         if json is not None:\n             if headers is None:\n                 headers = self.headers\n",
+      "diff_lines": 14
+    },
+    {
+      "pr_id": "pr-19",
+      "repo": "urllib3/urllib3",
+      "repo_slug": "urllib3",
+      "base_ref": "90afd7d87cb348c16094cc24493971324be928a0",
+      "touched_files": [
+        "src/urllib3/_request_methods.py"
+      ],
+      "pr_title": "Simplify content-type header check for JSON payloads in RequestMethods.request",
+      "pr_description": "Simplify content-type header check for JSON payloads in RequestMethods.request\n\nUse `any(k.lower() == 'content-type' ...)` for readability when setting the default JSON Content-Type header in `RequestMethods.request`.",
+      "pr_diff": "diff --git a/src/urllib3/_request_methods.py b/src/urllib3/_request_methods.py\nindex 297c271b..be8195cc 100644\n--- a/src/urllib3/_request_methods.py\n+++ b/src/urllib3/_request_methods.py\n@@ -120,7 +120,8 @@ class RequestMethods:\n             if headers is None:\n                 headers = self.headers\n \n-            if not (\"content-type\" in map(str.lower, headers.keys())):\n+            has_content_type = any(k.lower() == \"content-type\" for k in headers)\n+            if not has_content_type:\n                 headers = HTTPHeaderDict(headers)\n                 headers[\"Content-Type\"] = \"application/json\"\n \n",
+      "diff_lines": 14
+    },
+    {
+      "pr_id": "pr-20",
+      "repo": "urllib3/urllib3",
+      "repo_slug": "urllib3",
+      "base_ref": "90afd7d87cb348c16094cc24493971324be928a0",
+      "touched_files": [
+        "src/urllib3/connectionpool.py"
+      ],
+      "pr_title": "Add ASCII fast path and avoid duplicate host normalization in connectionpool",
+      "pr_description": "Add ASCII fast path and avoid duplicate host normalization in connectionpool\n\nFast-path plain ASCII hostnames without brackets or percent escapes in `connectionpool._normalize_host`, and reuse `self.host` for `self._tunnel_host` when the host is not bracketed IPv6.",
+      "pr_diff": "diff --git a/src/urllib3/connectionpool.py b/src/urllib3/connectionpool.py\nindex 1c8a5659..3e07dee7 100644\n--- a/src/urllib3/connectionpool.py\n+++ b/src/urllib3/connectionpool.py\n@@ -86,11 +86,10 @@ class ConnectionPool:\n         self.host = _normalize_host(host, scheme=self.scheme)\n         self.port = port\n \n-        # This property uses 'normalize_host()' (not '_normalize_host()')\n-        # to avoid removing square braces around IPv6 addresses.\n-        # This value is sent to `HTTPConnection.set_tunnel()` if called\n-        # because square braces are required for HTTP CONNECT tunneling.\n-        self._tunnel_host = normalize_host(host, scheme=self.scheme)\n+        if host.startswith(\"[\") and host.endswith(\"]\"):\n+            self._tunnel_host = normalize_host(host, scheme=self.scheme)\n+        else:\n+            self._tunnel_host = self.host\n \n     def __str__(self) -> str:\n         return f\"{type(self).__name__}(host={self.host!r}, port={self.port!r})\"\n@@ -1168,6 +1167,8 @@ def _normalize_host(host: str | None, scheme: str | None) -> str | None:\n     \"\"\"\n     Normalize hosts for comparisons and use with sockets.\n     \"\"\"\n+    if host and host.isascii() and not host.startswith(\"[\") and \"%\" not in host:\n+        return host.lower()\n \n     host = normalize_host(host, scheme)\n \n",
+      "diff_lines": 29
+    },
+    {
+      "pr_id": "pr-21",
+      "repo": "urllib3/urllib3",
+      "repo_slug": "urllib3",
+      "base_ref": "90afd7d87cb348c16094cc24493971324be928a0",
+      "touched_files": [
+        "src/urllib3/connectionpool.py"
+      ],
+      "pr_title": "Reuse normalized host for _tunnel_host when not bracketed IPv6",
+      "pr_description": "Reuse normalized host for _tunnel_host when not bracketed IPv6\n\nAvoid calling `normalize_host` twice in `ConnectionPool.__init__` when the host is not bracketed IPv6, while keeping full validation via `_normalize_host`.",
+      "pr_diff": "diff --git a/src/urllib3/connectionpool.py b/src/urllib3/connectionpool.py\nindex 1c8a5659..011b4557 100644\n--- a/src/urllib3/connectionpool.py\n+++ b/src/urllib3/connectionpool.py\n@@ -86,11 +86,10 @@ class ConnectionPool:\n         self.host = _normalize_host(host, scheme=self.scheme)\n         self.port = port\n \n-        # This property uses 'normalize_host()' (not '_normalize_host()')\n-        # to avoid removing square braces around IPv6 addresses.\n-        # This value is sent to `HTTPConnection.set_tunnel()` if called\n-        # because square braces are required for HTTP CONNECT tunneling.\n-        self._tunnel_host = normalize_host(host, scheme=self.scheme)\n+        if host.startswith(\"[\") and host.endswith(\"]\"):\n+            self._tunnel_host = normalize_host(host, scheme=self.scheme)\n+        else:\n+            self._tunnel_host = self.host\n \n     def __str__(self) -> str:\n         return f\"{type(self).__name__}(host={self.host!r}, port={self.port!r})\"\n",
+      "diff_lines": 20
+    },
+    {
+      "pr_id": "pr-22",
+      "repo": "urllib3/urllib3",
+      "repo_slug": "urllib3",
+      "base_ref": "90afd7d87cb348c16094cc24493971324be928a0",
+      "touched_files": [
+        "src/urllib3/connectionpool.py"
+      ],
+      "pr_title": "Collect stripped redirect headers cleanly in connectionpool.urlopen",
+      "pr_description": "Collect stripped redirect headers cleanly in connectionpool.urlopen\n\nFilter `headers` into a copied dict before removing unsafe redirect headers in `HTTPConnectionPool.urlopen`.",
+      "pr_diff": "diff --git a/src/urllib3/connectionpool.py b/src/urllib3/connectionpool.py\nindex 1c8a5659..e1e6a3aa 100644\n--- a/src/urllib3/connectionpool.py\n+++ b/src/urllib3/connectionpool.py\n@@ -912,9 +912,11 @@ class HTTPConnectionPool(ConnectionPool, RequestMethods):\n                 redirect_location\n             ):\n                 new_headers = headers.copy()  # type: ignore[union-attr]\n-                for header in headers:\n-                    if header.lower() in retries.remove_headers_on_redirect:\n-                        new_headers.pop(header, None)\n+                to_drop = [\n+                    h for h in headers if h.lower() in retries.remove_headers_on_redirect\n+                ]\n+                for header in to_drop:\n+                    new_headers.pop(header, None)\n                 headers = new_headers\n \n             try:\n",
+      "diff_lines": 19
+    },
+    {
+      "pr_id": "pr-23",
+      "repo": "urllib3/urllib3",
+      "repo_slug": "urllib3",
+      "base_ref": "90afd7d87cb348c16094cc24493971324be928a0",
+      "touched_files": [
+        "src/urllib3/connection.py"
+      ],
+      "pr_title": "Extract IPv6 bracket normalization helper in connection._match_hostname",
+      "pr_description": "Extract IPv6 bracket normalization helper in connection._match_hostname\n\nMove the IP-address bracket normalization out of `_match_hostname` into a small dedicated helper `_normalize_asserted_hostname`.",
+      "pr_diff": "diff --git a/src/urllib3/connection.py b/src/urllib3/connection.py\nindex 1fe87a71..647ffbb3 100644\n--- a/src/urllib3/connection.py\n+++ b/src/urllib3/connection.py\n@@ -1154,17 +1154,19 @@ def _ssl_wrap_socket_and_match_hostname(\n         raise\n \n \n+def _normalize_asserted_hostname(asserted_hostname: str) -> str:\n+    stripped_hostname = asserted_hostname.strip(\"[]\")\n+    if is_ipaddress(stripped_hostname):\n+        return stripped_hostname\n+    return asserted_hostname\n+\n+\n def _match_hostname(\n     cert: _TYPE_PEER_CERT_RET_DICT | None,\n     asserted_hostname: str,\n     hostname_checks_common_name: bool = False,\n ) -> None:\n-    # Our upstream implementation of ssl.match_hostname()\n-    # only applies this normalization to IP addresses so it doesn't\n-    # match DNS SANs so we do the same thing!\n-    stripped_hostname = asserted_hostname.strip(\"[]\")\n-    if is_ipaddress(stripped_hostname):\n-        asserted_hostname = stripped_hostname\n+    asserted_hostname = _normalize_asserted_hostname(asserted_hostname)\n \n     try:\n         match_hostname(cert, asserted_hostname, hostname_checks_common_name)\n",
+      "diff_lines": 30
+    },
+    {
+      "pr_id": "pr-24",
+      "repo": "urllib3/urllib3",
+      "repo_slug": "urllib3",
+      "base_ref": "90afd7d87cb348c16094cc24493971324be928a0",
+      "touched_files": [
+        "src/urllib3/poolmanager.py"
+      ],
+      "pr_title": "Use explicit None check on pool lookup in connection_from_pool_key",
+      "pr_description": "Use explicit None check on pool lookup in connection_from_pool_key\n\nCheck `pool is not None` explicitly instead of truthiness on the cached pool returned by `self.pools.get(pool_key)`.",
+      "pr_diff": "diff --git a/src/urllib3/poolmanager.py b/src/urllib3/poolmanager.py\nindex 35b96927..cc2123dc 100644\n--- a/src/urllib3/poolmanager.py\n+++ b/src/urllib3/poolmanager.py\n@@ -368,7 +368,7 @@ class PoolManager(RequestMethods):\n             # If the scheme, host, or port doesn't match existing open\n             # connections, open a new ConnectionPool.\n             pool = self.pools.get(pool_key)\n-            if pool:\n+            if pool is not None:\n                 return pool\n \n             # Make a fresh ConnectionPool of the desired type\n",
+      "diff_lines": 13
+    }
+  ]
+}
