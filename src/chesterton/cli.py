@@ -19,9 +19,9 @@ from .baselines import (
     run_arm_iterative_128k,
 )
 from .corpus import load_code_archive, load_git_history, load_snapshot_at_ref
-from .retrieval import FastEmbedBackend, HybridRetriever, TfidfDenseBackend
+from .retrieval import EmbeddingBackend, FastEmbedBackend, HybridRetriever, TfidfDenseBackend
 from .review import load_pr_diff, run_consultative_review
-from .runner import VALID_ARMS, replay_scores, run_benchmark
+from .runner import HARD_STRATUM_RRF_THRESHOLD, VALID_ARMS, replay_scores, run_benchmark
 from .savant_client import SavantClient, SavantConfig
 from .verifier import DEFAULT_VERIFY_TIMEOUT_S, verify_regression_commit
 
@@ -128,7 +128,16 @@ def _build_parser() -> argparse.ArgumentParser:
     p_bench.add_argument("--max-tokens", type=int, default=DEFAULT_FULL_CONTEXT_MAX_TOKENS)
     p_bench.add_argument("--short-budget", type=int, default=DEFAULT_SHORT_CONTEXT_BUDGET)
     p_bench.add_argument("--max-turns", type=int, default=DEFAULT_ARM_C_MAX_TURNS)
-    p_bench.add_argument("--fastembed", action="store_true")
+    p_bench.add_argument(
+        "--fastembed",
+        action="store_true",
+        help="Use ONNX FastEmbed (BAAI/bge-small-en-v1.5); mandatory default for bench.",
+    )
+    p_bench.add_argument(
+        "--allow-tfidf-test",
+        action="store_true",
+        help="Allow TF-IDF fallback ONLY for offline unit tests (never for real benchmark runs).",
+    )
 
     # 5. replay (Keyless score replay)
     p_replay = sub.add_parser(
@@ -141,7 +150,12 @@ def _build_parser() -> argparse.ArgumentParser:
         default=Path("artifacts/sealed_answers.json"),
         help="Sealed answers JSON file.",
     )
-    p_replay.add_argument("--hard-threshold", type=int, default=50)
+    p_replay.add_argument("--hard-threshold", type=int, default=HARD_STRATUM_RRF_THRESHOLD)
+    p_replay.add_argument(
+        "--config-fingerprint",
+        default=None,
+        help="Optional config fingerprint filter to isolate receipts.",
+    )
     p_replay.add_argument("--out", type=Path, default=None)
 
     # 6. verify (Mechanical 2-build git verifier)
@@ -193,6 +207,7 @@ def main(argv: list[str] | None = None) -> int:
             args.receipts,
             args.sealed_answers,
             hard_stratum_threshold=args.hard_threshold,
+            config_fingerprint=args.config_fingerprint,
         )
         _emit_json(scores, args.out)
         return 0
@@ -325,10 +340,14 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.cmd == "bench":
+        if args.fastembed and args.allow_tfidf_test:
+            raise SystemExit("Error: cannot combine --fastembed and --allow-tfidf-test.")
         arms = [a.strip() for a in args.arms.split(",") if a.strip()]
         run_id = args.run_id or dt.datetime.now(dt.UTC).strftime("run-%Y%m%d-%H%M%S")
         client = SavantClient(SavantConfig.from_env())
-        embedder = FastEmbedBackend() if args.fastembed else TfidfDenseBackend()
+        bench_embedder: EmbeddingBackend = (
+            TfidfDenseBackend() if args.allow_tfidf_test else FastEmbedBackend()
+        )
         summary = run_benchmark(
             client,
             manifest_path=args.manifest,
@@ -339,7 +358,8 @@ def main(argv: list[str] | None = None) -> int:
             arms=arms,
             repos_root=args.repos_root,
             reasoning_effort=args.effort,
-            embedder=embedder,
+            embedder=bench_embedder,
+            allow_tfidf_test=args.allow_tfidf_test,
             max_window_tokens=args.max_tokens,
             short_context_budget=args.short_budget,
             arm_c_max_turns=args.max_turns,

@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
+
+CHARS_PER_TOKEN: float = 3.55
 
 DEFAULT_SKIP_DIRS = {
     ".git",
@@ -41,7 +46,7 @@ DEFAULT_SKIP_SUFFIXES = {
 }
 
 
-def estimate_tokens(text: str, chars_per_token: float = 3.5) -> int:
+def estimate_tokens(text: str, chars_per_token: float = CHARS_PER_TOKEN) -> int:
     """Fast conservative token estimate for code and diffs."""
     if not text:
         return 0
@@ -66,18 +71,31 @@ class CorpusDocument:
 _REGRESSION_REF_RE = re.compile(
     r"(?im)^.*(?:regression\s+(?:in|from)|follow-?up\s+to|reverts?\s+commit).*$"
 )
+_CVE_RE = re.compile(r"(?i)\bCVE-\d{4}-\d{4,}\b")
+_GHSA_RE = re.compile(r"(?i)\bGHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}\b")
 _TICKET_REF_RE = re.compile(
     r"(?i)\b(?:fixed|fixes|closes|closed|refs?|see|ticket|issue|pr|pull\s+request)\s*#?\s*\d+\b"
 )
 _BARE_HASH_NUM_RE = re.compile(r"#\d{3,6}\b")
 _HEX_SHA_RE = re.compile(r"\b[0-9a-f]{7,40}\b")
 _URL_RE = re.compile(r"https?://\S+")
-_EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
+_EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}\b")
+
+_COMMENT_LEAK_QUICK_RE = re.compile(
+    r"(?i)(?:CVE-\d{4}-\d{4,}|GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}"
+    r"|regression\s+(?:in|from)|reverts?\s+commit)"
+)
+_COMMENT_REGRESSION_RE = re.compile(
+    r"(?i)\b(?:regression\s+(?:in|from)|reverts?\s+commit)\b[^\n*/]*"
+)
+_DIFF_META_PREFIXES = ("diff --git ", "index ", "--- ", "+++ ", "@@ ")
 
 
 def scrub_leakage(text: str, *, keep_hex_in_code: bool = False) -> str:
-    """Remove commit SHAs, ticket/PR numbers, regression back-references, URLs, and emails."""
+    """Remove CVEs, GHSAs, commit SHAs, ticket/PR numbers, backrefs, URLs, and emails."""
     out = _REGRESSION_REF_RE.sub("[redacted-backref]", text)
+    out = _CVE_RE.sub("[ref]", out)
+    out = _GHSA_RE.sub("[ref]", out)
     out = _URL_RE.sub("[redacted-url]", out)
     out = _EMAIL_RE.sub("[redacted-email]", out)
     out = _TICKET_REF_RE.sub("[redacted-ticket]", out)
@@ -87,6 +105,123 @@ def scrub_leakage(text: str, *, keep_hex_in_code: bool = False) -> str:
     return out
 
 
+def _scrub_comment_segment(segment: str) -> str:
+    """Scrub CVE/GHSA/regression back-references inside a single comment span."""
+    out = _CVE_RE.sub("[ref]", segment)
+    out = _GHSA_RE.sub("[ref]", out)
+    out = _COMMENT_REGRESSION_RE.sub("[redacted-backref]", out)
+    return out
+
+
+def scrub_code_comments(text: str) -> str:
+    """Scrub CVE/GHSA and regression backrefs inside source/diff comments only.
+
+    Handles Python ``#``, C/C++/JS ``//``, single- and multi-line ``/* ... */`` blocks,
+    and diff hunk continuation lines without altering executable code or string literals.
+    """
+    if not text or not _COMMENT_LEAK_QUICK_RE.search(text):
+        return text
+
+    out_lines: list[str] = []
+    in_block_comment = False
+
+    for raw_line in text.splitlines(keepends=True):
+        # Preserve unified diff metadata lines untouched and reset block comment state at hunks
+        if raw_line.startswith(_DIFF_META_PREFIXES):
+            in_block_comment = False
+            out_lines.append(raw_line)
+            continue
+
+        # Preserve line ending separately so inline slicing never mangles CRLF/LF
+        if raw_line.endswith("\r\n"):
+            line, eol = raw_line[:-2], "\r\n"
+        elif raw_line.endswith("\n"):
+            line, eol = raw_line[:-1], "\n"
+        else:
+            line, eol = raw_line, ""
+
+        # Handle unclosed C block-comment continuation line inside a diff hunk (e.g. "+ * CVE-...")
+        stripped_after_diff = line[1:].lstrip() if line[:1] in ("+", "-", " ") else line.lstrip()
+        if not in_block_comment and stripped_after_diff.startswith("* "):
+            if _COMMENT_LEAK_QUICK_RE.search(line):
+                out_lines.append(_scrub_comment_segment(line) + eol)
+                continue
+
+        pieces: list[str] = []
+        i = 0
+        n = len(line)
+        # Skip optional unified diff prefix char when scanning code syntax
+        start_code = 1 if line[:1] in ("+", "-", " ") else 0
+        if start_code:
+            pieces.append(line[0])
+            i = 1
+
+        in_quote: str | None = None
+        while i < n:
+            if in_block_comment:
+                end_idx = line.find("*/", i)
+                if end_idx == -1:
+                    pieces.append(_scrub_comment_segment(line[i:]))
+                    i = n
+                else:
+                    pieces.append(_scrub_comment_segment(line[i : end_idx + 2]))
+                    i = end_idx + 2
+                    in_block_comment = False
+                continue
+
+            ch = line[i]
+            if in_quote is not None:
+                pieces.append(ch)
+                if ch == "\\" and i + 1 < n:
+                    pieces.append(line[i + 1])
+                    i += 2
+                    continue
+                if ch == in_quote:
+                    in_quote = None
+                i += 1
+                continue
+
+            if ch in ('"', "'"):
+                in_quote = ch
+                pieces.append(ch)
+                i += 1
+                continue
+
+            if ch == "#":
+                # C preprocessor directives (#include, #define, #error, etc.) are not comments
+                rest = line[i:]
+                if re.match(
+                    r"^#\s*(?:include|define|undef|if|ifdef|ifndef|elif|else|endif|pragma|error|warning|line)\b",
+                    rest,
+                ):
+                    pieces.append(ch)
+                    i += 1
+                    continue
+                pieces.append(_scrub_comment_segment(rest))
+                break
+
+            if ch == "/" and i + 1 < n and line[i + 1] == "/":
+                pieces.append(_scrub_comment_segment(line[i:]))
+                break
+
+            if ch == "/" and i + 1 < n and line[i + 1] == "*":
+                end_idx = line.find("*/", i + 2)
+                if end_idx == -1:
+                    pieces.append(_scrub_comment_segment(line[i:]))
+                    in_block_comment = True
+                    break
+                pieces.append(_scrub_comment_segment(line[i : end_idx + 2]))
+                i = end_idx + 2
+                continue
+
+            pieces.append(ch)
+            i += 1
+
+        out_lines.append("".join(pieces) + eol)
+
+    return "".join(out_lines)
+
+
 def load_snapshot_at_ref(
     repo_path: str | Path,
     ref: str,
@@ -94,6 +229,8 @@ def load_snapshot_at_ref(
     pathspecs: list[str] | None = None,
     max_file_bytes: int = 350_000,
     max_tokens: int | None = None,
+    scrub_comments: bool = False,
+    skipped_paths: list[str] | None = None,
 ) -> list[CorpusDocument]:
     """Load exact production source tree at a historical Git ref (zero future leakage).
 
@@ -134,6 +271,7 @@ def load_snapshot_at_ref(
     raw_bytes = proc.stdout
     pos = 0
     docs: list[CorpusDocument] = []
+    omitted_budget: list[str] = []
     used_tokens = 0
 
     for _sha, rel in targets:
@@ -149,10 +287,13 @@ def load_snapshot_at_ref(
         if size > max_file_bytes or b"\x00" in blob:
             continue
         text = blob.decode("utf-8", errors="replace")
+        if scrub_comments:
+            text = scrub_code_comments(text)
         content = f"=== SNAPSHOT FILE: {rel} ===\n{text}"
         toks = estimate_tokens(content)
         if max_tokens is not None and used_tokens + toks > max_tokens:
-            break
+            omitted_budget.append(rel)
+            continue
         docs.append(
             CorpusDocument(
                 doc_id=f"snap:{rel}",
@@ -163,6 +304,20 @@ def load_snapshot_at_ref(
             )
         )
         used_tokens += toks
+
+    if omitted_budget:
+        if skipped_paths is not None:
+            skipped_paths.extend(omitted_budget)
+        preview = ", ".join(omitted_budget[:10])
+        suffix = f" (+{len(omitted_budget) - 10} more)" if len(omitted_budget) > 10 else ""
+        logger.warning(
+            "load_snapshot_at_ref(%s): skipped %d file(s) due to max_tokens=%s: %s%s",
+            ref,
+            len(omitted_budget),
+            max_tokens,
+            preview,
+            suffix,
+        )
     return docs
 
 
@@ -230,6 +385,8 @@ def load_git_history(
         diff_text = "\n".join(body_lines[diff_idx:])
         clean_subject = scrub_leakage(subject) if scrub_messages else subject
         clean_msg = scrub_leakage(msg_text) if scrub_messages else msg_text
+        if scrub_messages:
+            diff_text = scrub_code_comments(diff_text)
         if anonymize:
             # Strip git index blob hashes on diff headers so raw git metadata cannot leak
             diff_text = re.sub(
@@ -245,10 +402,10 @@ def load_git_history(
             if selected_raw:
                 break
             # Single commit exceeds budget: clip it to fit
-            allowed_chars = max(500, int(max_tokens * 3.5))
+            allowed_chars = max(500, int(max_tokens * CHARS_PER_TOKEN))
             text = text[:allowed_chars]
             toks = estimate_tokens(text)
-        selected_raw.append((sha, date, subject, text))
+        selected_raw.append((sha, date, clean_subject, text))
         used_tokens += toks
 
     # Chronological order (oldest -> newest) for stable prefix caching

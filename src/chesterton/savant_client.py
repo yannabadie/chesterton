@@ -74,7 +74,7 @@ class SavantConfig:
     base_url: str = DEFAULT_BASE_URL
     model: str = DEFAULT_MODEL
     timeout_s: float = 900.0
-    max_retries: int = 2
+    max_retries: int = 0
     big_call_lock: Path | None = DEFAULT_BIG_CALL_LOCK
 
     @classmethod
@@ -195,6 +195,8 @@ class SavantClient:
         usage: Any = None
 
         with _maybe_serialize(self.config.big_call_lock, len(corpus_prefix) + len(question)):
+            if not self._is_mock_openai:
+                _enforce_free_window_guard()
             stream = self._openai.chat.completions.create(**kwargs)
             for event in stream:
                 if getattr(event, "id", None) and response_id is None:
@@ -285,6 +287,8 @@ class SavantClient:
 
         headers = {"x-session-id": cache_key} if cache_key else {}
         t0 = time.perf_counter()
+        if not self._is_mock_http:
+            _enforce_free_window_guard()
         resp = self._http.post("/responses", json=payload, headers=headers)
         resp.raise_for_status()
         data = resp.json()

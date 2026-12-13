@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
+import math
 import os
 import subprocess
 from dataclasses import dataclass
@@ -24,7 +26,7 @@ from .baselines import (
     run_arm_iterative_128k,
 )
 from .corpus import CorpusDocument, load_git_history, load_snapshot_at_ref
-from .retrieval import EmbeddingBackend, TfidfDenseBackend
+from .retrieval import EmbeddingBackend, FastEmbedBackend, TfidfDenseBackend
 from .savant_client import (
     FREE_PREVIEW_CUTOFF_UTC,
     PaidCallBlockedError,
@@ -34,7 +36,34 @@ from .savant_client import (
 )
 
 VALID_ARMS: tuple[str, ...] = ("A", "B", "C", "A_prime", "HEAD")
-HARD_STRATUM_RRF_THRESHOLD = 50
+HARD_STRATUM_RRF_THRESHOLD = 10
+DESCRIPTIVE_STRATUM_RRF_THRESHOLD = 50
+
+
+def compute_config_fingerprint(
+    *,
+    model: str,
+    reasoning_effort: str,
+    retriever_backend: str,
+    max_window_tokens: int,
+    short_context_budget: int,
+    arm_c_max_turns: int,
+    use_response_format: bool,
+    subset: str,
+) -> str:
+    """Compute deterministic config fingerprint to isolate receipts across benchmark configs."""
+    payload = {
+        "arm_c_max_turns": arm_c_max_turns,
+        "max_window_tokens": max_window_tokens,
+        "model": model,
+        "reasoning_effort": reasoning_effort,
+        "retriever_backend": retriever_backend,
+        "short_context_budget": short_context_budget,
+        "subset": subset,
+        "use_response_format": use_response_format,
+    }
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
 
 def load_pairs_manifest(
@@ -148,17 +177,26 @@ def _load_pair_corpus(
     repos_root: str | Path | None = None,
     max_window_tokens: int = DEFAULT_FULL_CONTEXT_MAX_TOKENS,
 ) -> tuple[list[CorpusDocument], list[CorpusDocument], Path | None, str, dict[str, str] | None]:
-    """Load commit window and pre-fix snapshot for a benchmark pair."""
-    window_path = pair.get("window_path") or pair.get("corpus_path")
-    base_ref = str(
-        pair.get("snapshot_ref") or pair.get("parent_ref") or pair.get("base_ref") or ""
-    ).strip()
-    if not base_ref and pair.get("fix_sha"):
-        base_ref = f"{pair['fix_sha']}~1"
-    if not base_ref:
-        base_ref = "HEAD"
+    """Load commit window and pre-fix snapshot for a benchmark pair.
 
-    rev_range = str(pair.get("rev_range") or "").strip() or base_ref
+    Enforces strict anti-leakage chronology guard:
+    - `pair["snapshot_ref"]` MUST be non-empty.
+    - `pair["rev_range"]` MUST end with `".." + snapshot_ref`.
+    """
+    pid = _pair_id(pair)
+    snapshot_ref = str(pair.get("snapshot_ref") or "").strip()
+    if not snapshot_ref:
+        raise ValueError(f"Pair {pid!r} missing required non-empty `snapshot_ref`.")
+
+    rev_range = str(pair.get("rev_range") or "").strip()
+    if not rev_range or not rev_range.endswith(".." + snapshot_ref):
+        raise ValueError(
+            f"Pair {pid!r} violates anti-leakage chronology guard: "
+            f"rev_range={rev_range!r} must end with '..' + snapshot_ref ({snapshot_ref!r})."
+        )
+
+    base_ref = snapshot_ref
+    window_path = pair.get("window_path") or pair.get("corpus_path")
 
     repo_path: Path | None = None
     if pair.get("repo_path"):
@@ -220,7 +258,7 @@ def _load_pair_corpus(
             anonymize=True,
             scrub_messages=True,
         )
-        snaps = load_snapshot_at_ref(repo_path, base_ref, pathspecs=pathspecs)
+        snaps = load_snapshot_at_ref(repo_path, base_ref, pathspecs=pathspecs, scrub_comments=True)
         sha_map = _build_exact_sha_map(repo_path, rev_range, commits, pathspecs=pathspecs)
         return commits, snaps, repo_path, base_ref, sha_map
 
@@ -243,13 +281,18 @@ def _load_pair_corpus(
         base_ref,
         pathspecs=pathspecs,
         max_tokens=snap_budget,
+        scrub_comments=True,
     )
     sha_map = _build_exact_sha_map(repo_path, rev_range, commits, pathspecs=pathspecs)
     return commits, snaps, repo_path, base_ref, sha_map
 
 
-def _load_completed_keys(receipts_path: Path) -> set[tuple[str, str]]:
-    """Read existing JSONL receipts to resume cleanly after crashes."""
+def _load_completed_keys(
+    receipts_path: Path,
+    *,
+    expected_config_fingerprint: str | None = None,
+) -> set[tuple[str, str]]:
+    """Read existing JSONL receipts to resume cleanly after crashes while isolating configs."""
     completed: set[tuple[str, str]] = set()
     if not receipts_path.exists():
         return completed
@@ -261,7 +304,21 @@ def _load_completed_keys(receipts_path: Path) -> set[tuple[str, str]]:
             rec = json.loads(line)
         except json.JSONDecodeError:
             continue
-        if isinstance(rec, dict) and rec.get("error") is None:
+        if not isinstance(rec, dict) or rec.get("dry_run") is True:
+            continue
+        rec_fp = rec.get("config_fingerprint")
+        if (
+            expected_config_fingerprint is not None
+            and isinstance(rec_fp, str)
+            and rec_fp
+            and rec_fp != expected_config_fingerprint
+        ):
+            raise ValueError(
+                f"Receipts file {receipts_path} contains config_fingerprint={rec_fp!r}, "
+                f"which conflicts with current config_fingerprint={expected_config_fingerprint!r}. "
+                "Use a fresh --run-id to isolate receipts across configurations."
+            )
+        if rec.get("error") is None:
             pid = str(rec.get("pair_id", "")).strip()
             arm = str(rec.get("arm", "")).strip()
             if pid and arm:
@@ -302,6 +359,7 @@ def run_benchmark(
     repos_root: str | Path | None = None,
     reasoning_effort: ReasoningEffort = "high",
     embedder: EmbeddingBackend | None = None,
+    allow_tfidf_test: bool = False,
     max_window_tokens: int = DEFAULT_FULL_CONTEXT_MAX_TOKENS,
     short_context_budget: int = DEFAULT_SHORT_CONTEXT_BUDGET,
     arm_c_max_turns: int = DEFAULT_ARM_C_MAX_TURNS,
@@ -313,6 +371,24 @@ def run_benchmark(
         if a not in VALID_ARMS:
             raise ValueError(f"Unknown arm {a!r}; expected one of {VALID_ARMS}")
 
+    if embedder is not None:
+        dense_backend: EmbeddingBackend = embedder
+    elif allow_tfidf_test:
+        dense_backend = TfidfDenseBackend()
+    else:
+        dense_backend = FastEmbedBackend()
+
+    config_fp = compute_config_fingerprint(
+        model=client.config.model,
+        reasoning_effort=reasoning_effort,
+        retriever_backend=dense_backend.name,
+        max_window_tokens=max_window_tokens,
+        short_context_budget=short_context_budget,
+        arm_c_max_turns=arm_c_max_turns,
+        use_response_format=use_response_format,
+        subset=subset,
+    )
+
     pairs = load_pairs_manifest(manifest_path, subset=subset)
     sealed: dict[str, dict[str, Any]] = (
         load_sealed_answers(sealed_answers_path)
@@ -321,13 +397,12 @@ def run_benchmark(
     )
 
     receipts_path = Path(receipts_dir) / f"{run_id}.jsonl"
-    completed = _load_completed_keys(receipts_path)
+    completed = _load_completed_keys(receipts_path, expected_config_fingerprint=config_fp)
 
     executed = 0
     skipped = 0
     errors = 0
     stopped_by_cutoff = False
-    dense_backend = embedder or TfidfDenseBackend()
 
     for pair in pairs:
         pid = _pair_id(pair)
@@ -438,6 +513,8 @@ def run_benchmark(
                     "repo": pair.get("repo") or pair.get("repo_name") or "",
                     "subset": subset,
                     "rrf_rank": rrf_rank,
+                    "retriever_backend": dense_backend.name,
+                    "config_fingerprint": config_fp,
                     "free_cutoff_utc": FREE_PREVIEW_CUTOFF_UTC.isoformat(),
                     "error": None,
                     **arm_res.to_dict(),
@@ -457,6 +534,8 @@ def run_benchmark(
                     "repo": pair.get("repo") or pair.get("repo_name") or "",
                     "subset": subset,
                     "rrf_rank": rrf_rank,
+                    "retriever_backend": dense_backend.name,
+                    "config_fingerprint": config_fp,
                     "error": f"{type(exc).__name__}: {exc}",
                 }
                 _append_receipt(receipts_path, err_receipt)
@@ -475,19 +554,116 @@ def run_benchmark(
     )
 
 
-def _extract_ranked_ids(receipt: dict[str, Any]) -> tuple[str, list[str]]:
+def _extract_ranked_slots(receipt: dict[str, Any]) -> tuple[bool, str, list[str | None]]:
+    """Return `(raw_valid, status, ranked_slots)` preserving raw slot positions.
+
+    Invalid raw JSON (`raw_valid is False` or `parse_error is not None`) returns
+    `(False, "invalid", [])` and scores 0 everywhere. Disallowed suspects
+    (`valid_in_window is False`) stay as `None` at their original rank slot so
+    rank #2 is never promoted to rank #1.
+    """
     pred = receipt.get("prediction")
     if not isinstance(pred, dict):
-        return "out_of_window", []
+        return False, "invalid", []
+    if pred.get("raw_valid") is False or pred.get("parse_error") is not None:
+        return False, "invalid", []
     status = str(pred.get("status", "out_of_window")).strip().lower()
     suspects = pred.get("suspects")
     if not isinstance(suspects, list):
-        return status, []
-    ids: list[str] = []
+        return False, "invalid", []
+    slots: list[str | None] = []
     for item in suspects:
-        if isinstance(item, dict) and item.get("commit_id"):
-            ids.append(str(item["commit_id"]).strip())
-    return status, ids
+        if not isinstance(item, dict):
+            slots.append(None)
+            continue
+        if item.get("valid_in_window") is False:
+            slots.append(None)
+            continue
+        cid = str(item.get("commit_id") or "").strip()
+        slots.append(cid or None)
+    return True, status, slots
+
+
+def _frozen_initial_rrf_rank(ans: dict[str, Any], rec: dict[str, Any]) -> int | None:
+    """Resolve frozen initial RRF rank from sealed_answers (fallback to rrf_rank)."""
+    for candidate in (
+        ans.get("initial_rrf_rank"),
+        ans.get("rrf_rank"),
+        rec.get("initial_rrf_rank"),
+        rec.get("rrf_rank"),
+    ):
+        if candidate is not None:
+            try:
+                return int(candidate)
+            except (TypeError, ValueError):
+                continue
+    return None
+
+
+def exact_mcnemar_two_sided_p(b_wins: int, c_wins: int) -> float:
+    """Exact two-sided McNemar binomial p-value for discordant pairs `(b_wins, c_wins)`."""
+    n = b_wins + c_wins
+    if n <= 0:
+        return 1.0
+    k = min(b_wins, c_wins)
+    tail = sum(math.comb(n, i) for i in range(0, k + 1))
+    return min(1.0, (2.0 * tail) / (2**n))
+
+
+def _paired_summary(
+    pair_ids: list[str],
+    x_hits: dict[str, bool],
+    y_hits: dict[str, bool],
+    *,
+    x_label: str = "a",
+    y_label: str = "c",
+) -> dict[str, Any]:
+    both_hit = 0
+    x_only = 0
+    y_only = 0
+    both_miss = 0
+    n_paired = 0
+    for pid in pair_ids:
+        if pid not in x_hits or pid not in y_hits:
+            continue
+        n_paired += 1
+        hx = x_hits[pid]
+        hy = y_hits[pid]
+        if hx and hy:
+            both_hit += 1
+        elif hx and not hy:
+            x_only += 1
+        elif not hx and hy:
+            y_only += 1
+        else:
+            both_miss += 1
+    p_val = exact_mcnemar_two_sided_p(x_only, y_only)
+    return {
+        "n_paired": n_paired,
+        "both_hit": both_hit,
+        f"{x_label}_only": x_only,
+        f"{y_label}_only": y_only,
+        "both_miss": both_miss,
+        f"delta_{x_label}_minus_{y_label}": x_only - y_only,
+        "mcnemar_exact_p": round(p_val, 8),
+    }
+
+
+def _stratum_metrics(
+    pair_ids: list[str],
+    hit1_map: dict[str, bool],
+    hit3_map: dict[str, bool],
+) -> dict[str, Any]:
+    n = len(pair_ids)
+    h1 = sum(1 for pid in pair_ids if hit1_map.get(pid, False))
+    h3 = sum(1 for pid in pair_ids if hit3_map.get(pid, False))
+    return {
+        "n": n,
+        "rank1_hits": h1,
+        "rank1_rate": round(h1 / n, 6) if n else 0.0,
+        "rank3_hits": h3,
+        "rank3_rate": round(h3 / n, 6) if n else 0.0,
+    }
 
 
 def _latency_summary(values: list[float]) -> dict[str, float | None]:
@@ -507,12 +683,30 @@ def replay_scores(
     sealed_answers_path: str | Path,
     *,
     hard_stratum_threshold: int = HARD_STRATUM_RRF_THRESHOLD,
+    config_fingerprint: str | None = None,
+    expected_pair_ids: set[str] | None = None,
+    expected_arms: list[str] | None = None,
 ) -> dict[str, Any]:
-    """100% keyless deterministic score replay from raw JSONL receipts + sealed answers."""
+    """100% keyless deterministic score replay from raw JSONL receipts + sealed answers.
+
+    Audit guarantees:
+    - Excludes dry-run and error receipts.
+    - Retains the FIRST complete receipt per `(pair_id, arm)` via `setdefault` (never overwrites).
+    - Isolates receipts by `config_fingerprint`; mixed configs suspend G2.
+    - Requires identical pair sets across compared arms; missing calls suspend G2 with exact list.
+    - Scores invalid raw JSON as 0 everywhere and preserves raw suspect slot positions.
+    - Stratifies by frozen `initial_rrf_rank > hard_stratum_threshold` (default 10), descriptive
+      `> 50`, `pilot_g1` (12), and `non_pilot` (48), with paired wins/losses & exact McNemar p.
+    """
     sealed = load_sealed_answers(sealed_answers_path)
 
-    latest_by_key: dict[tuple[str, str], dict[str, Any]] = {}
+    first_by_key: dict[tuple[str, str], dict[str, Any]] = {}
     error_counts: dict[str, int] = {}
+    duplicate_receipts_ignored = 0
+    dry_run_receipts_ignored = 0
+    config_fingerprints: set[str] = set()
+    retriever_backends: set[str] = set()
+    observed_subsets: set[str] = set()
 
     for line in Path(receipts_path).read_text(encoding="utf-8").splitlines():
         line = line.strip()
@@ -521,6 +715,11 @@ def replay_scores(
         rec = json.loads(line)
         if not isinstance(rec, dict):
             continue
+        if rec.get("dry_run") is True:
+            dry_run_receipts_ignored += 1
+            continue
+        if config_fingerprint is not None and rec.get("config_fingerprint") != config_fingerprint:
+            continue
         pid = str(rec.get("pair_id", "")).strip()
         arm = str(rec.get("arm", "")).strip()
         if not pid or not arm:
@@ -528,23 +727,44 @@ def replay_scores(
         if rec.get("error") is not None:
             error_counts[arm] = error_counts.get(arm, 0) + 1
             continue
-        latest_by_key[(pid, arm)] = rec
+        key = (pid, arm)
+        if key in first_by_key:
+            duplicate_receipts_ignored += 1
+            continue
+        first_by_key.setdefault(key, rec)
+        fp = str(rec.get("config_fingerprint") or "").strip()
+        if fp:
+            config_fingerprints.add(fp)
+        rb = str(rec.get("retriever_backend") or "").strip()
+        if rb:
+            retriever_backends.add(rb)
+        sub = str(rec.get("subset") or "").strip()
+        if sub:
+            observed_subsets.add(sub)
 
     by_arm_records: dict[str, list[dict[str, Any]]] = {}
-    for (_pid, arm), rec in sorted(latest_by_key.items()):
+    for (_pid, arm), rec in sorted(first_by_key.items()):
         by_arm_records.setdefault(arm, []).append(rec)
 
     arms_report: dict[str, Any] = {}
     pair_breakdown: dict[str, dict[str, Any]] = {}
+    arm_hit1_by_pair: dict[str, dict[str, bool]] = {}
+    arm_hit3_by_pair: dict[str, dict[str, bool]] = {}
+    arm_pair_sets: dict[str, set[str]] = {}
+    pair_meta: dict[str, dict[str, Any]] = {}
 
     for arm, records in sorted(by_arm_records.items()):
         n_scored = 0
         rank1_hits = 0
         rank3_hits = 0
         rank5_hits = 0
+        invalid_json_count = 0
         hard_n = 0
         hard_rank1 = 0
         hard_rank3 = 0
+        desc50_n = 0
+        desc50_rank1 = 0
+        desc50_rank3 = 0
         bad_in_ctx_known = 0
         bad_in_ctx_hits = 0
         bad_seen_tools_known = 0
@@ -556,6 +776,14 @@ def replay_scores(
         completion_tokens_total = 0
         cost_total = 0.0
 
+        hit1_map: dict[str, bool] = {}
+        hit3_map: dict[str, bool] = {}
+        scored_pids: list[str] = []
+        pilot_pids: list[str] = []
+        non_pilot_pids: list[str] = []
+        hard_pids: list[str] = []
+        desc50_pids: list[str] = []
+
         for rec in records:
             pid = str(rec["pair_id"])
             ans = sealed.get(pid)
@@ -566,14 +794,23 @@ def replay_scores(
                 continue
 
             n_scored += 1
-            status, ranked_ids = _extract_ranked_ids(rec)
-            rank: int | None = None
-            if status == "found" and bad_doc_id in ranked_ids:
-                rank = ranked_ids.index(bad_doc_id) + 1
+            scored_pids.append(pid)
+            raw_valid, status, ranked_slots = _extract_ranked_slots(rec)
+            if not raw_valid:
+                invalid_json_count += 1
 
-            hit1 = rank == 1
-            hit3 = rank is not None and rank <= 3
-            hit5 = rank is not None and rank <= 5
+            rank: int | None = None
+            if raw_valid and status == "found":
+                for idx, cid in enumerate(ranked_slots, start=1):
+                    if cid is not None and cid == bad_doc_id:
+                        rank = idx
+                        break
+
+            hit1 = raw_valid and rank == 1
+            hit3 = raw_valid and rank is not None and rank <= 3
+            hit5 = raw_valid and rank is not None and rank <= 5
+            hit1_map[pid] = hit1
+            hit3_map[pid] = hit3
             if hit1:
                 rank1_hits += 1
             if hit3:
@@ -581,21 +818,42 @@ def replay_scores(
             if hit5:
                 rank5_hits += 1
 
-            rrf_rank_raw = ans.get("rrf_rank")
-            if rrf_rank_raw is None:
-                rrf_rank_raw = rec.get("rrf_rank")
-            is_hard = False
-            if rrf_rank_raw is not None:
-                try:
-                    is_hard = int(rrf_rank_raw) > hard_stratum_threshold
-                except (TypeError, ValueError):
-                    is_hard = False
+            rrf_rank = _frozen_initial_rrf_rank(ans, rec)
+            is_hard = rrf_rank is not None and rrf_rank > hard_stratum_threshold
+            is_desc50 = rrf_rank is not None and rrf_rank > DESCRIPTIVE_STRATUM_RRF_THRESHOLD
+            is_pilot = (
+                bool(ans["pilot_g1"])
+                if "pilot_g1" in ans
+                else (str(rec.get("subset", "")).strip() == "pilot_g1")
+            )
+
+            pair_meta[pid] = {
+                "initial_rrf_rank": rrf_rank,
+                "is_hard": is_hard,
+                "is_desc50": is_desc50,
+                "pilot_g1": is_pilot,
+            }
+
+            if is_pilot:
+                pilot_pids.append(pid)
+            else:
+                non_pilot_pids.append(pid)
+
             if is_hard:
                 hard_n += 1
+                hard_pids.append(pid)
                 if hit1:
                     hard_rank1 += 1
                 if hit3:
                     hard_rank3 += 1
+
+            if is_desc50:
+                desc50_n += 1
+                desc50_pids.append(pid)
+                if hit1:
+                    desc50_rank1 += 1
+                if hit3:
+                    desc50_rank3 += 1
 
             bad_in_ctx = rec.get("bad_in_retrieved_context")
             if bad_in_ctx is None and isinstance(rec.get("retrieved_doc_ids"), list):
@@ -626,18 +884,27 @@ def replay_scores(
 
             pair_breakdown.setdefault(pid, {})[arm] = {
                 "bad_doc_id": bad_doc_id,
+                "raw_valid": raw_valid,
                 "status": status,
-                "top_commit_id": ranked_ids[0] if ranked_ids else None,
+                "top_commit_id": ranked_slots[0] if ranked_slots else None,
                 "rank": rank,
                 "hit_at_1": hit1,
                 "hit_at_3": hit3,
+                "initial_rrf_rank": rrf_rank,
                 "is_hard_stratum": is_hard,
+                "is_descriptive_gt50": is_desc50,
+                "pilot_g1": is_pilot,
                 "bad_in_retrieved_context": bad_in_ctx,
             }
+
+        arm_hit1_by_pair[arm] = hit1_map
+        arm_hit3_by_pair[arm] = hit3_map
+        arm_pair_sets[arm] = set(scored_pids)
 
         arms_report[arm] = {
             "n_pairs": n_scored,
             "n_errors": error_counts.get(arm, 0),
+            "invalid_json_count": invalid_json_count,
             "rank1_hits": rank1_hits,
             "rank1_rate": round(rank1_hits / n_scored, 6) if n_scored else 0.0,
             "rank3_hits": rank3_hits,
@@ -650,6 +917,20 @@ def replay_scores(
             "hard_stratum_rank1_rate": round(hard_rank1 / hard_n, 6) if hard_n else 0.0,
             "hard_stratum_rank3_hits": hard_rank3,
             "hard_stratum_rank3_rate": round(hard_rank3 / hard_n, 6) if hard_n else 0.0,
+            "descriptive_gt50_n": desc50_n,
+            "descriptive_gt50_rank1_hits": desc50_rank1,
+            "descriptive_gt50_rank1_rate": round(desc50_rank1 / desc50_n, 6) if desc50_n else 0.0,
+            "descriptive_gt50_rank3_hits": desc50_rank3,
+            "descriptive_gt50_rank3_rate": round(desc50_rank3 / desc50_n, 6) if desc50_n else 0.0,
+            "strata": {
+                "all": _stratum_metrics(scored_pids, hit1_map, hit3_map),
+                "pilot_g1": _stratum_metrics(pilot_pids, hit1_map, hit3_map),
+                "non_pilot": _stratum_metrics(non_pilot_pids, hit1_map, hit3_map),
+                f"hard_gt_{hard_stratum_threshold}": _stratum_metrics(
+                    hard_pids, hit1_map, hit3_map
+                ),
+                "descriptive_gt_50": _stratum_metrics(desc50_pids, hit1_map, hit3_map),
+            },
             "bad_in_context_count": bad_in_ctx_hits,
             "bad_in_context_rate": (
                 round(bad_in_ctx_hits / bad_in_ctx_known, 6) if bad_in_ctx_known else None
@@ -678,9 +959,156 @@ def replay_scores(
             "estimated_cost_usd_mean": (round(cost_total / n_scored, 6) if n_scored else 0.0),
         }
 
+    # Determine expected pair set & verify completeness / identical pair sets across arms
+    if expected_pair_ids is not None:
+        target_pairs = set(expected_pair_ids)
+    elif observed_subsets == {"pilot_g1"} and any(
+        ans.get("pilot_g1") is True for ans in sealed.values()
+    ):
+        target_pairs = {pid for pid, ans in sealed.items() if ans.get("pilot_g1") is True}
+    else:
+        target_pairs = set(sealed.keys())
+
+    observed_arms = sorted(arm_pair_sets.keys())
+    check_arms = sorted(set(observed_arms) | set(expected_arms or []))
+    if not check_arms:
+        check_arms = ["A", "C"]
+
+    missing_calls: list[dict[str, str]] = [
+        {"pair_id": pid, "arm": arm}
+        for arm in check_arms
+        for pid in sorted(target_pairs)
+        if pid not in arm_pair_sets.get(arm, set())
+    ]
+    pair_sets_identical = len({frozenset(s) for s in arm_pair_sets.values()}) <= 1
+
+    # Paired comparisons (A vs C, plus A vs B if present)
+    all_pids_sorted = sorted(pair_meta.keys())
+    hard_pids_sorted = [pid for pid in all_pids_sorted if pair_meta[pid]["is_hard"]]
+    desc50_pids_sorted = [pid for pid in all_pids_sorted if pair_meta[pid]["is_desc50"]]
+    pilot_pids_sorted = [pid for pid in all_pids_sorted if pair_meta[pid]["pilot_g1"]]
+    non_pilot_pids_sorted = [pid for pid in all_pids_sorted if not pair_meta[pid]["pilot_g1"]]
+
+    paired_comparisons: dict[str, Any] = {}
+    if "A" in arm_hit1_by_pair and "C" in arm_hit1_by_pair:
+        paired_comparisons["A_vs_C"] = {
+            "all": _paired_summary(
+                all_pids_sorted,
+                arm_hit1_by_pair["A"],
+                arm_hit1_by_pair["C"],
+                x_label="A",
+                y_label="C",
+            ),
+            f"hard_gt_{hard_stratum_threshold}": _paired_summary(
+                hard_pids_sorted,
+                arm_hit1_by_pair["A"],
+                arm_hit1_by_pair["C"],
+                x_label="A",
+                y_label="C",
+            ),
+            "descriptive_gt_50": _paired_summary(
+                desc50_pids_sorted,
+                arm_hit1_by_pair["A"],
+                arm_hit1_by_pair["C"],
+                x_label="A",
+                y_label="C",
+            ),
+            "pilot_g1": _paired_summary(
+                pilot_pids_sorted,
+                arm_hit1_by_pair["A"],
+                arm_hit1_by_pair["C"],
+                x_label="A",
+                y_label="C",
+            ),
+            "non_pilot": _paired_summary(
+                non_pilot_pids_sorted,
+                arm_hit1_by_pair["A"],
+                arm_hit1_by_pair["C"],
+                x_label="A",
+                y_label="C",
+            ),
+        }
+    if "A" in arm_hit1_by_pair and "B" in arm_hit1_by_pair:
+        paired_comparisons["A_vs_B"] = {
+            "all": _paired_summary(
+                all_pids_sorted,
+                arm_hit1_by_pair["A"],
+                arm_hit1_by_pair["B"],
+                x_label="A",
+                y_label="B",
+            ),
+            f"hard_gt_{hard_stratum_threshold}": _paired_summary(
+                hard_pids_sorted,
+                arm_hit1_by_pair["A"],
+                arm_hit1_by_pair["B"],
+                x_label="A",
+                y_label="B",
+            ),
+        }
+
+    # Explicit G2 verdict (editorial: A >= 21/60 AND (A - C >= 6 on 60 OR A - C >= 3 on 15))
+    a_rep = arms_report.get("A")
+    c_rep = arms_report.get("C")
+    a_hits = int(a_rep["rank1_hits"]) if a_rep else None
+    c_hits = int(c_rep["rank1_hits"]) if c_rep else None
+    a_hard_hits = int(a_rep["hard_stratum_rank1_hits"]) if a_rep else None
+    c_hard_hits = int(c_rep["hard_stratum_rank1_hits"]) if c_rep else None
+    delta_all = (a_hits - c_hits) if (a_hits is not None and c_hits is not None) else None
+    delta_hard = (
+        (a_hard_hits - c_hard_hits)
+        if (a_hard_hits is not None and c_hard_hits is not None)
+        else None
+    )
+
+    if len(config_fingerprints) > 1:
+        g2_status = "SUSPENDED_MIXED_CONFIG"
+    elif (
+        missing_calls
+        or not pair_sets_identical
+        or a_rep is None
+        or c_rep is None
+        or len(target_pairs) == 0
+    ):
+        g2_status = "SUSPENDED_INCOMPLETE"
+    else:
+        assert a_hits is not None and delta_all is not None and delta_hard is not None
+        g2_passed = (a_hits >= 21) and ((delta_all >= 6) or (delta_hard >= 3))
+        g2_status = "PASS" if g2_passed else "FAIL"
+
+    g2_block: dict[str, Any] = {
+        "status": g2_status,
+        "editorial_thresholds_note": (
+            "Editorial thresholds (not statistical significance): "
+            "A >= 21/60 AND (A - C >= 6 on 60 OR A - C >= 3 on hard stratum > 10). "
+            "Twins and dry-runs excluded; pilot pairs counted once."
+        ),
+        "hard_stratum_threshold": hard_stratum_threshold,
+        "expected_pair_count": len(target_pairs),
+        "pair_sets_identical": pair_sets_identical,
+        "missing_calls": missing_calls,
+        "config_fingerprints": sorted(config_fingerprints),
+        "retriever_backends": sorted(retriever_backends),
+        "duplicate_receipts_ignored": duplicate_receipts_ignored,
+        "dry_run_receipts_ignored": dry_run_receipts_ignored,
+        "a_rank1_hits": a_hits,
+        "c_rank1_hits": c_hits,
+        "delta_a_minus_c_all": delta_all,
+        "a_hard_rank1_hits": a_hard_hits,
+        "c_hard_rank1_hits": c_hard_hits,
+        "delta_a_minus_c_hard": delta_hard,
+        "paired_a_vs_c": paired_comparisons.get("A_vs_C", {}).get("all"),
+        "paired_a_vs_c_hard": paired_comparisons.get("A_vs_C", {}).get(
+            f"hard_gt_{hard_stratum_threshold}"
+        ),
+    }
+
     return {
         "receipts_path": str(receipts_path),
         "sealed_answers_path": str(sealed_answers_path),
+        "hard_stratum_threshold": hard_stratum_threshold,
+        "g2_status": g2_status,
+        "g2": g2_block,
+        "paired": paired_comparisons,
         "arms": arms_report,
         "by_pair": pair_breakdown,
     }

@@ -16,6 +16,7 @@ from typing import Any
 import httpx
 
 from .corpus import (
+    CHARS_PER_TOKEN,
     CorpusDocument,
     estimate_tokens,
     load_git_history,
@@ -24,13 +25,19 @@ from .corpus import (
 )
 from .retrieval import EmbeddingBackend, HybridRetriever
 
-CHARS_PER_TOKEN: float = 3.55
-MAX_TOTAL_TOKENS: int = 3_850_000
+MAX_TOTAL_TOKENS: int = 3_750_000
 DJANGO_MIN_TOTAL_TOKENS: int = 2_500_000
 DJANGO_DEFAULT_WINDOW: int = 1_200
 DJANGO_EXTENDED_WINDOW: int = 1_200
 MIN_DESCRIPTION_CHARS: int = 80
 DEFAULT_MAX_COMMIT_CHARS: int = 35_000
+COMMIT_CHAR_FALLBACK_STEPS: tuple[int, ...] = (30_000, 28_000, 25_000, 22_000, 20_000, 15_000)
+HARD_STRATUM_THRESHOLD: int = 10
+
+REPORT_PROVENANCE_NOTE: str = "description available at extraction (initial revision unverified)"
+WINDOW_SELECTION_NOTE: str = (
+    "localization within preselected window; prospective usage starts from last known good release"
+)
 
 CURL_PATHSPECS: tuple[str, ...] = ("lib/", "src/", "include/")
 DJANGO_PATHSPECS: tuple[str, ...] = ("django/",)
@@ -60,9 +67,15 @@ LEAKAGE_PHRASE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 
 _RESIDUAL_URL_RE = re.compile(r"https?://\S+")
-_RESIDUAL_EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
+_RESIDUAL_EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}\b")
 _RESIDUAL_HASH_TICKET_RE = re.compile(r"#\d{3,6}\b")
 _RESIDUAL_HEX_SHA_RE = re.compile(r"\b[0-9a-f]{7,40}\b")
+_RESIDUAL_CVE_RE = re.compile(r"(?i)\bCVE-\d{4}-\d{4,}\b")
+_RESIDUAL_GHSA_RE = re.compile(r"(?i)\bGHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}\b")
+_NON_CODE_REF_TOKEN_RE = re.compile(
+    r"(?i)\b(?:CVE-\d{4}-\d{4,}|GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}"
+    r"|CWE-\d+|RFC[\s-]?\d{3,5}|bpo-\d+|gh-\d+|20\d{2}-\d{2}-\d{2})\b"
+)
 
 FORBIDDEN_PUBLIC_KEYS: frozenset[str] = frozenset(
     {
@@ -77,6 +90,13 @@ FORBIDDEN_PUBLIC_KEYS: frozenset[str] = frozenset(
         "bm25_rank",
         "dense_rank",
         "rrf_rank",
+        "initial_bm25_rank",
+        "initial_dense_rank",
+        "initial_rrf_rank",
+        "cleaned_bm25_rank",
+        "cleaned_dense_rank",
+        "cleaned_rrf_rank",
+        "cleaned_retrieval_stratum",
     }
 )
 
@@ -143,6 +163,14 @@ class SealedAnswerEntry:
     retrieval_stratum: str
     retrieval_backend: str
     pilot_g1: bool
+    initial_bm25_rank: int | None = None
+    initial_dense_rank: int | None = None
+    initial_rrf_rank: int | None = None
+    cleaned_bm25_rank: int | None = None
+    cleaned_dense_rank: int | None = None
+    cleaned_rrf_rank: int | None = None
+    cleaned_retrieval_stratum: str | None = None
+    hard_stratum_gt10: bool | None = None
 
 
 @dataclass
@@ -262,10 +290,298 @@ def check_report_leakage(
     return None
 
 
+_TITLE_CAUSAL_TAIL_RE = re.compile(
+    r"(?i)\s*\b(?:since|after|following|from)\s+(?:the\s+)?"
+    r"(?:CVE-\d{4}-\d{4,}|GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}|fix\b|patch\b|commit\b).*$"
+)
+_DROP_SECTION_HEADING_RE = re.compile(
+    r"(?i)^(?P<marker>#{1,6}|={2,4})\s*"
+    r"(?:proposed\s+(?:solution|fix|patch)|suggested\s+(?:solution|fix|patch)"
+    r"|possible\s+(?:solution|fix|patch)|fix|patch|solution|diagnosis|root\s+cause"
+    r"|operating\s+system)\b"
+)
+_ANY_HEADING_RE = re.compile(r"^(?P<marker>#{1,6}|={2,4})\s+\S")
+_BOILERPLATE_LINE_RE = re.compile(
+    r"(?i)^(?:release-date\s*:|protocols\s*:|features\s*:|"
+    r"(?:reported[\s-]by|reporter|found[\s-]by|discovered[\s-]by|credited[\s-]to|"
+    r"ai\s+disclosure)\b.*$)"
+)
+_DIFF_BLOCK_MARKER_RE = re.compile(r"(?m)^(?:diff --git |--- [ab/\w]|^\+\+\+ [ab/\w]|@@ -\d+)")
+_DIFF_META_LINE_RE = re.compile(
+    r"^(?:diff --git |index [0-9a-f]+\.\.[0-9a-f]+|--- |\+\+\+ |@@ .* @@)"
+)
+_FENCED_BLOCK_RE = re.compile(r"(?ms)(?:```[^\n]*\n.*?```|\{\{\{[^\n]*\n.*?\}\}\})")
+_DIAGNOSTIC_LEAD_RE = re.compile(
+    r"(?i)(?:`[A-Za-z_][A-Za-z0-9_.]*\([^)]*\)`|\b[A-Za-z_][A-Za-z0-9_]*\(\)\s+in\s+\S+\.(?:py|c|h)\b)"
+    r".*(?:sees\s+it|skips|directly\s+calls|located\s+here|before\s+`)"
+)
+_LEAD_CVE_ATTRIBUTION_RE = re.compile(
+    r"(?i)^(?:since|after|following)\s+(?:the\s+)?(?:fix\s+for\s+)?"
+    r"(?:CVE-\d{4}-\d{4,}|GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4})"
+    r"(?:\s+fix)?(?:\s*\([^)]*\))?(?:,\s*which\s+[^,]+)?,\s*"
+)
+_PATCH_IN_CVE_CLAUSE_RE = re.compile(
+    r"(?i)^(?:just\s+discovered\s+that\s+)?the\s+(?:patch|fix|change)\s+to\s+"
+    r"(`?[A-Za-z0-9_.\-]+`?)\s+(?:made\s+)?in\s+"
+    r"(?:CVE-\d{4}-\d{4,}|GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4})\s+is\s+causing\s+"
+)
+_DROP_SENTENCE_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"(?i)\b(?:CVE-\d{4}-\d{4,}|GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4})\b"),
+    re.compile(r"(?i)\bthe\s+cve\s+(?:fix|patch|change)\b"),
+    re.compile(
+        r"(?i)\b(?:maybe|probably|presumably|likely|might|may|could)\s+(?:be\s+)?"
+        r"(?:broken\s+by|caused\s+by|introduced\s+(?:by|in)|related\s+to)\b"
+    ),
+    re.compile(
+        r"(?i)\b(?:introduced|caused|broken)\s+by\s+(?:commit|pr|pull\s+request|https?://|\[redacted)"
+    ),
+    re.compile(
+        r"(?i)\b(?:a\s+)?(?:possible|proposed|suggested)\s+(?:fix|solution|patch)\s+"
+        r"(?:is|would\s+be|could\s+be|:)"
+    ),
+    re.compile(r"(?i)\b(?:the\s+)?fix\s+is\s+to\b"),
+    re.compile(r"(?i)\bi\s+have\s+a\s+patch\b"),
+    re.compile(r"(?i)\bcan\s+open\s+a\s+pr\b"),
+    re.compile(r"(?i)\brelated\s+but\s+distinct\s*:"),
+    re.compile(r"(?i)\bits\s+pr\s+doesn'?t\s+touch\b"),
+    re.compile(r"(?i)\bother\s+callers\s+of\b.*\balready\s+handle\b"),
+    re.compile(r"(?i)\binstead\s+it\s+should\s+call\b"),
+)
+
+
+def _clean_report_title(title: str) -> str:
+    """Remove causal attribution tails from report titles while keeping symptom text."""
+    cleaned = _TITLE_CAUSAL_TAIL_RE.sub("", title.strip()).strip()
+    return cleaned or title.strip()
+
+
+def _strip_solution_and_metadata_sections(body: str) -> str:
+    """Remove reporter solution/diagnosis/OS sections and system boilerplate lines."""
+    lines = body.splitlines()
+    out: list[str] = []
+    skip_marker: str | None = None
+    in_fence = False
+
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("```") or stripped.startswith("{{{") or stripped == "}}}":
+            if stripped == "}}}":
+                in_fence = False
+            elif stripped.startswith("{{{") and not stripped.endswith("}}}"):
+                in_fence = True
+            elif stripped.startswith("```"):
+                in_fence = not in_fence
+            if skip_marker is None:
+                out.append(line)
+            continue
+
+        if not in_fence:
+            if skip_marker is not None:
+                m_any = _ANY_HEADING_RE.match(stripped)
+                if m_any:
+                    cur = m_any.group("marker")
+                    if cur[0] == skip_marker[0] and len(cur) <= len(skip_marker):
+                        skip_marker = None
+                    else:
+                        continue
+                else:
+                    continue
+
+            m_drop = _DROP_SECTION_HEADING_RE.match(stripped)
+            if m_drop:
+                skip_marker = m_drop.group("marker")
+                continue
+
+            if _BOILERPLATE_LINE_RE.match(stripped):
+                continue
+
+        out.append(line)
+    return "\n".join(out)
+
+
+def _clean_unified_diff_block(block: str) -> str:
+    """Strip diff headers, file paths, hunk markers, and context lines while keeping scenarios."""
+    if not _DIFF_BLOCK_MARKER_RE.search(block):
+        return block
+
+    lines = block.splitlines()
+    open_fence = ""
+    close_fence = ""
+    inner = lines
+    if lines and (lines[0].strip().startswith("```") or lines[0].strip().startswith("{{{")):
+        open_fence = "```" if lines[0].strip().startswith("```") else "{{{"
+        inner = lines[1:]
+        if inner and (inner[-1].strip() == "```" or inner[-1].strip() == "}}}"):
+            close_fence = inner[-1].strip()
+            inner = inner[:-1]
+
+    kept: list[str] = []
+    for ln in inner:
+        if _DIFF_META_LINE_RE.match(ln):
+            continue
+        if ln.startswith("+") and not ln.startswith("+++"):
+            kept.append(ln[1:])
+        # Drop unchanged context (" ") and removed ("-") lines from reporter diffs
+
+    # Dedent uniform leading whitespace if any
+    non_empty = [ln for ln in kept if ln.strip()]
+    if non_empty:
+        min_indent = min(len(ln) - len(ln.lstrip(" ")) for ln in non_empty)
+        if min_indent > 0:
+            kept = [ln[min_indent:] if len(ln) >= min_indent else "" for ln in kept]
+
+    if not any(ln.strip() for ln in kept):
+        return ""
+    if open_fence and close_fence:
+        return "\n".join([open_fence, *kept, close_fence])
+    return "\n".join(kept)
+
+
+def _is_commented_internal_snippet(block: str) -> bool:
+    """Return True if a fenced block looks like a pasted internal library snippet, not a repro."""
+    if "Traceback" in block or 'File "' in block:
+        return False
+    # Keep standalone reproducers, test functions, HTTP requests, CLI transcripts
+    if re.search(
+        r"(?m)(?:\bint\s+main\s*\(|\bdef\s+test_|\bfrom\s+django\b|\bimport\s+django\b"
+        r"|\bGET\s+/|\$\s+curl\b|^\s*In \[\d+\]:)",
+        block,
+    ):
+        return False
+    return bool(re.search(r"(?m)(?:/\*|//|^\s*# )", block))
+
+
+def _clean_prose_paragraph(para: str) -> str:
+    """Remove causal attribution lead-ins, conjecture, and proposed-fix sentences from prose."""
+    text = para.strip()
+    if not text:
+        return ""
+
+    # Rewrite/strip leading causal attribution clauses while preserving the symptom clause
+    m_patch = _PATCH_IN_CVE_CLAUSE_RE.match(text)
+    if m_patch:
+        sym = m_patch.group(1)
+        rest = text[m_patch.end() :].strip()
+        text = f"{sym} causes {rest}" if rest else ""
+    else:
+        m_lead = _LEAD_CVE_ATTRIBUTION_RE.match(text)
+        if m_lead:
+            rest = text[m_lead.end() :].strip()
+            text = (rest[0].upper() + rest[1:]) if rest else ""
+
+    if not text:
+        return ""
+
+    # Filter individual sentences for conjecture, CVE attribution, or proposed fixes
+    # Split on sentence boundaries without breaking decimal versions (e.g. 8.16.0) or filenames
+    sentences = re.split(r"(?<=[.!?])\s+(?=[A-Z`\"'(])", text)
+    kept_sentences: list[str] = []
+    for sent in sentences:
+        s_clean = sent.strip()
+        if not s_clean:
+            continue
+        if any(rx.search(s_clean) for rx in _DROP_SENTENCE_PATTERNS):
+            continue
+        # Remove inline parenthetical "after fix" / "currently:" image-link artifacts cleanly
+        kept_sentences.append(s_clean)
+    return " ".join(kept_sentences).strip()
+
+
 def build_blind_bug_report(title: str, description: str) -> str:
-    """Assemble and scrub an accepted opening bug report so zero residual artifacts survive."""
-    raw = f"{title.strip()}\n\n{description.strip()}".strip()
-    return scrub_leakage(raw, keep_hex_in_code=False).strip()
+    """Assemble and clean an accepted bug report uniformly across all arms (Astra §1 rules).
+
+    Strips CVEs/GHSAs, commit SHAs, URLs, emails, tickets, causal attributions, conjectures,
+    proposed fixes/patches, reporter/OS boilerplate, release dates, and unified diff headers
+    while preserving symptoms, observed versions, reproduction scenarios, assertions, and
+    legitimate runtime tracebacks.
+    """
+    clean_title = _clean_report_title(title)
+    body = description.replace("\r\n", "\n").replace("\r", "\n").strip()
+    body = _strip_solution_and_metadata_sections(body)
+
+    # Split body into alternating prose and fenced code/Trac blocks
+    segments: list[tuple[bool, str]] = []
+    last_end = 0
+    for match in _FENCED_BLOCK_RE.finditer(body):
+        if match.start() > last_end:
+            segments.append((False, body[last_end : match.start()]))
+        segments.append((True, match.group(0)))
+        last_end = match.end()
+    if last_end < len(body):
+        segments.append((False, body[last_end:]))
+
+    # Process segments: drop diagnostic lead-in + commented internal library snippet pairs,
+    # strip unified diff scaffolding, and clean prose paragraphs
+    cleaned_parts: list[str] = []
+    idx = 0
+    while idx < len(segments):
+        is_block, seg = segments[idx]
+        if is_block:
+            cleaned_block = _clean_unified_diff_block(seg)
+            if cleaned_block:
+                cleaned_parts.append(cleaned_block)
+            idx += 1
+            continue
+
+        # Prose segment: process paragraph by paragraph
+        paragraphs = re.split(r"\n{2,}", seg)
+        # Check if the final prose paragraph is an internal source diagnosis immediately
+        # introducing a commented internal code snippet in the next fenced block
+        drop_next_block = False
+        if (
+            idx + 1 < len(segments)
+            and segments[idx + 1][0]
+            and _is_commented_internal_snippet(segments[idx + 1][1])
+        ):
+            for p_i in range(len(paragraphs) - 1, -1, -1):
+                if paragraphs[p_i].strip():
+                    if _DIAGNOSTIC_LEAD_RE.search(paragraphs[p_i]):
+                        paragraphs[p_i] = ""
+                        drop_next_block = True
+                    break
+
+        kept_paras: list[str] = []
+        for para in paragraphs:
+            p_str = para.strip()
+            if not p_str:
+                continue
+            # Keep markdown/Trac headings and bullet lists with line-level cleaning
+            if p_str.startswith("#") or re.match(r"^(?:\*|-|\d+\.)\s+", p_str):
+                kept_lines: list[str] = []
+                for ln in p_str.splitlines():
+                    ln_clean = ln.strip()
+                    if not ln_clean:
+                        continue
+                    if not ln_clean.startswith("#") and any(
+                        rx.search(ln_clean) for rx in _DROP_SENTENCE_PATTERNS
+                    ):
+                        continue
+                    kept_lines.append(ln)
+                if kept_lines:
+                    kept_paras.append("\n".join(kept_lines))
+                continue
+
+            cleaned_p = _clean_prose_paragraph(p_str)
+            if cleaned_p:
+                kept_paras.append(cleaned_p)
+
+        if kept_paras:
+            cleaned_parts.append("\n\n".join(kept_paras))
+
+        idx += 2 if drop_next_block else 1
+
+    cleaned_body = "\n\n".join(part for part in cleaned_parts if part.strip())
+    # Remove any trailing empty heading left behind when its body was stripped
+    cleaned_body = re.sub(r"(?m)^#{1,6}\s+[^\n]+\n+(?=#{1,6}\s+|\Z)", "", cleaned_body)
+    # Remove trailing "and master <sha>" / "master <sha>" boilerplate references in version lines
+    cleaned_body = re.sub(
+        r"(?i)\s*,?\s*and\s+master\s+[0-9a-f]{7,40}\b[^\n]*?(?=\.(?:\s|$)|\n|$)", "", cleaned_body
+    )
+
+    raw = f"{clean_title}\n\n{cleaned_body}".strip()
+    scrubbed = scrub_leakage(raw, keep_hex_in_code=False)
+    scrubbed = re.sub(r"\n{3,}", "\n\n", scrubbed)
+    return scrubbed.strip()
 
 
 def verify_scrubbed_report_clean(
@@ -273,6 +589,8 @@ def verify_scrubbed_report_clean(
     *,
     bad_sha: str,
     fix_sha: str,
+    window_commit_docs: Sequence[CorpusDocument] | None = None,
+    bad_doc_id: str | None = None,
 ) -> list[str]:
     """Return any residual leakage violations found after scrubbing."""
     violations: list[str] = []
@@ -281,6 +599,10 @@ def verify_scrubbed_report_clean(
         violations.append("residual_bad_sha")
     if len(fix_sha) >= 7 and fix_sha[:7].lower() in lower:
         violations.append("residual_fix_sha")
+    if _RESIDUAL_CVE_RE.search(scrubbed_report):
+        violations.append("residual_cve")
+    if _RESIDUAL_GHSA_RE.search(scrubbed_report):
+        violations.append("residual_ghsa")
     if _RESIDUAL_URL_RE.search(scrubbed_report):
         violations.append("residual_url")
     if _RESIDUAL_EMAIL_RE.search(scrubbed_report):
@@ -289,6 +611,19 @@ def verify_scrubbed_report_clean(
         violations.append("residual_ticket_number")
     if _RESIDUAL_HEX_SHA_RE.search(scrubbed_report):
         violations.append("residual_hex_sha")
+
+    if window_commit_docs and bad_doc_id:
+        candidate_tokens = sorted(set(_NON_CODE_REF_TOKEN_RE.findall(scrubbed_report)))
+        for tok in candidate_tokens:
+            tok_lower = tok.lower()
+            matching_ids = [
+                doc.doc_id
+                for doc in window_commit_docs
+                if tok_lower in doc.content.lower() or tok_lower in doc.title.lower()
+            ]
+            if matching_ids == [bad_doc_id]:
+                violations.append(f"unique_target_ref:{tok}")
+
     return violations
 
 
@@ -502,6 +837,7 @@ class WindowBuildResult:
     bad_doc_id: str
     bad_commit_index_1based: int
     diffs_est_tokens: int
+    max_commit_chars: int = DEFAULT_MAX_COMMIT_CHARS
 
 
 def _validate_and_trim_window(
@@ -565,6 +901,22 @@ def _validate_and_trim_window(
             cut_idx += 1
 
         if cut_idx == 0 or snapshot_est_tokens + running > max_total_tokens:
+            # Trimming pre-bad_sha commits alone cannot fit; step down per-commit diff cap
+            # deterministically to preserve bad_sha interior and zero snapshot file drops.
+            for next_cap in COMMIT_CHAR_FALLBACK_STEPS:
+                if next_cap < max_commit_chars:
+                    return _validate_and_trim_window(
+                        repo_path,
+                        window_start_ref=window_start_ref,
+                        snapshot_ref=snapshot_ref,
+                        pathspecs=pathspecs,
+                        bad_sha=bad_sha,
+                        snapshot_est_tokens=snapshot_est_tokens,
+                        max_total_tokens=max_total_tokens,
+                        min_total_tokens=min_total_tokens,
+                        max_commit_chars=next_cap,
+                        require_interior_bad=require_interior_bad,
+                    )
             return None, "window_exceeds_token_budget"
 
         new_start_ref = raw_shas[cut_idx - 1]
@@ -603,6 +955,7 @@ def _validate_and_trim_window(
             bad_doc_id=bad_doc.doc_id,
             bad_commit_index_1based=bad_idx_1based,
             diffs_est_tokens=diffs_tokens,
+            max_commit_chars=max_commit_chars,
         ),
         None,
     )
@@ -858,7 +1211,12 @@ def reconstruct_pair_corpus(
         pathspecs = list(entry.pathspecs)
         max_commit_chars = entry.max_commit_chars
 
-    snapshot_docs = load_snapshot_at_ref(repo_path, snapshot_ref, pathspecs=pathspecs)
+    snapshot_docs = load_snapshot_at_ref(
+        repo_path,
+        snapshot_ref,
+        pathspecs=pathspecs,
+        scrub_comments=True,
+    )
     commit_docs = load_git_history(
         repo_path,
         rev_range=rev_range,

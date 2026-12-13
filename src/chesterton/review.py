@@ -43,6 +43,9 @@ REVIEW_JSON_SCHEMA: dict[str, Any] = {
                     "threatened_commit_id",
                     "affected_file",
                     "causal_quote",
+                    "input",
+                    "base_result",
+                    "proposed_result",
                     "rationale",
                     "regression_test_spec",
                 ],
@@ -50,6 +53,9 @@ REVIEW_JSON_SCHEMA: dict[str, Any] = {
                     "threatened_commit_id": {"type": "string"},
                     "affected_file": {"type": "string"},
                     "causal_quote": {"type": "string"},
+                    "input": {"type": "string"},
+                    "base_result": {"type": "string"},
+                    "proposed_result": {"type": "string"},
                     "rationale": {"type": "string"},
                     "regression_test_spec": {"type": ["string", "null"]},
                 },
@@ -71,19 +77,23 @@ REVIEW_SYSTEM_PROMPT = (
     "You are Chesterton, a consultative historical code reviewer (Chesterton's Fence analyst). "
     "Given a repository's full commit history and a proposed Pull Request diff, determine whether "
     "the PR threatens any historical bug fix, invariant, or defensive workaround.\n"
+    "Verify the invariant still applies. Quote its commit and specify input, base result and "
+    "proposed result. Otherwise return info with empty findings.\n"
     "Rules:\n"
     "1. Your review is strictly consultative (never an automatic CI merge blocker). "
     "Assign `advisory_level`: `info` (no historical invariant threatened), `caution` "
     "(touches fragile historical behavior worth human double-check), or `high_risk` "
     "(directly undermines a documented historical fix or invariant).\n"
-    "2. Cite ONLY exact commit IDs present in the provided history (e.g. c00042).\n"
-    "3. For each finding, include an exact causal quote from that historical commit and, "
-    "when helpful, an optional reproducible regression test specification.\n"
+    "2. Cite ONLY exact commit IDs present in the provided history.\n"
+    "3. For each finding, include an exact causal quote from that historical commit, specify "
+    "`input`, `base_result`, and `proposed_result`, and optionally include a reproducible "
+    "regression test specification.\n"
     "4. Return strictly valid JSON matching:\n"
     '{"advisory_level": "info" | "caution" | "high_risk", "summary": "...", "findings": ['
-    '{"threatened_commit_id": "c00042", "affected_file": "path/to/file.py", '
-    '"causal_quote": "exact quote from ancestor commit", "rationale": "...", '
-    '"regression_test_spec": "optional concrete test case or null"}'
+    '{"threatened_commit_id": "<commit_id>", "affected_file": "path/to/file", '
+    '"causal_quote": "exact quote from ancestor commit", "input": "concrete triggering input", '
+    '"base_result": "behavior before PR", "proposed_result": "behavior after PR", '
+    '"rationale": "...", "regression_test_spec": "optional concrete test case or null"}'
     "]}"
 )
 
@@ -94,6 +104,9 @@ class ReviewFinding:
     affected_file: str
     causal_quote: str
     rationale: str
+    input: str = ""
+    base_result: str = ""
+    proposed_result: str = ""
     regression_test_spec: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
@@ -101,6 +114,9 @@ class ReviewFinding:
             "threatened_commit_id": self.threatened_commit_id,
             "affected_file": self.affected_file,
             "causal_quote": self.causal_quote,
+            "input": self.input,
+            "base_result": self.base_result,
+            "proposed_result": self.proposed_result,
             "rationale": self.rationale,
             "regression_test_spec": self.regression_test_spec,
         }
@@ -113,6 +129,7 @@ class ReviewVerdict:
     findings: list[ReviewFinding]
     consultative_only: bool = True
     ci_blocking: bool = False
+    raw_valid: bool = True
     raw_text: str = ""
     parse_error: str | None = None
     dropped_commit_ids: list[str] = field(default_factory=list)
@@ -134,6 +151,7 @@ class ReviewVerdict:
             "advisory_level": self.advisory_level,
             "consultative_only": True,
             "ci_blocking": False,
+            "raw_valid": self.raw_valid,
             "summary": self.summary,
             "threatened_commit_id": self.threatened_commit_id,
             "causal_quote": self.causal_quote,
@@ -178,63 +196,146 @@ class ReviewRunResult:
         }
 
 
+def _invalid_review(
+    raw_text: str,
+    error: str,
+    *,
+    summary: str = "",
+    dropped: list[str] | None = None,
+) -> ReviewVerdict:
+    return ReviewVerdict(
+        advisory_level="info",
+        summary=summary,
+        findings=[],
+        consultative_only=True,
+        ci_blocking=False,
+        raw_valid=False,
+        raw_text=raw_text,
+        parse_error=error,
+        dropped_commit_ids=list(dropped or []),
+    )
+
+
 def parse_review_response(
     raw_text: str,
     *,
     allowed_commit_ids: set[str] | None = None,
 ) -> ReviewVerdict:
-    """Parse and validate a consultative PR review response."""
+    """Strictly parse and validate a consultative PR review response.
+
+    Every finding must cite a valid `commit_id` (within `allowed_commit_ids` when supplied)
+    and provide non-empty `causal_quote`, `input`, `base_result`, `proposed_result`,
+    `affected_file`, and `rationale`. Any invalid finding fails raw validation.
+    """
     try:
         payload = extract_json_object(raw_text)
     except ValueError as exc:
-        return ReviewVerdict(
-            advisory_level="info",
-            summary="",
-            findings=[],
-            raw_text=raw_text,
-            parse_error=str(exc),
+        return _invalid_review(raw_text, str(exc))
+
+    raw_level = payload.get("advisory_level")
+    if not isinstance(raw_level, str) or raw_level not in ("info", "caution", "high_risk"):
+        return _invalid_review(
+            raw_text,
+            f"Invalid advisory_level {raw_level!r}; expected 'info', 'caution', or 'high_risk'.",
         )
+    level: AdvisoryLevel = raw_level  # type: ignore[assignment]
 
-    raw_level = str(payload.get("advisory_level", "info")).strip().lower()
-    level: AdvisoryLevel
-    if raw_level in ("info", "caution", "high_risk"):
-        level = raw_level  # type: ignore[assignment]
-    else:
-        level = "info"
+    raw_summary = payload.get("summary")
+    if not isinstance(raw_summary, str):
+        return _invalid_review(raw_text, "Field 'summary' must be a string.")
+    summary = raw_summary.strip()
 
-    summary = str(payload.get("summary", "")).strip()
     raw_findings = payload.get("findings")
     if not isinstance(raw_findings, list):
-        # Also tolerate flat single-finding payloads
-        if payload.get("threatened_commit_id") or payload.get("commit_id"):
-            raw_findings = [payload]
-        else:
-            raw_findings = []
+        return _invalid_review(raw_text, "Field 'findings' must be a JSON array.", summary=summary)
+    if len(raw_findings) > 5:
+        return _invalid_review(
+            raw_text,
+            f"Field 'findings' exceeds maxItems=5 (got {len(raw_findings)}).",
+            summary=summary,
+        )
+    if level == "info" and len(raw_findings) > 0:
+        return _invalid_review(
+            raw_text,
+            "advisory_level='info' requires empty findings [].",
+            summary=summary,
+        )
+    if level in ("caution", "high_risk") and len(raw_findings) == 0:
+        return _invalid_review(
+            raw_text,
+            f"advisory_level={level!r} requires at least one finding.",
+            summary=summary,
+        )
 
     findings: list[ReviewFinding] = []
     dropped: list[str] = []
-    for item in raw_findings:
+    for idx, item in enumerate(raw_findings):
         if not isinstance(item, dict):
-            continue
-        cid = str(item.get("threatened_commit_id") or item.get("commit_id") or "").strip()
-        if not cid:
-            continue
+            return _invalid_review(
+                raw_text, f"findings[{idx}] must be an object.", summary=summary, dropped=dropped
+            )
+        raw_cid = item.get("threatened_commit_id")
+        if raw_cid is None:
+            raw_cid = item.get("commit_id")
+        if not isinstance(raw_cid, str) or not raw_cid.strip():
+            return _invalid_review(
+                raw_text,
+                f"findings[{idx}] missing non-empty threatened_commit_id.",
+                summary=summary,
+                dropped=dropped,
+            )
+        cid = raw_cid.strip()
         if allowed_commit_ids is not None and cid not in allowed_commit_ids:
             dropped.append(cid)
-            continue
+            return _invalid_review(
+                raw_text,
+                f"findings[{idx}] cites commit_id {cid!r} outside allowed window.",
+                summary=summary,
+                dropped=dropped,
+            )
+
+        required_fields = (
+            "affected_file",
+            "causal_quote",
+            "input",
+            "base_result",
+            "proposed_result",
+            "rationale",
+        )
+        extracted: dict[str, str] = {}
+        for fname in required_fields:
+            val = item.get(fname)
+            if not isinstance(val, str) or not val.strip():
+                return _invalid_review(
+                    raw_text,
+                    f"findings[{idx}].{fname} must be a non-empty string.",
+                    summary=summary,
+                    dropped=dropped,
+                )
+            extracted[fname] = val.strip()
+
         spec_val = item.get("regression_test_spec")
-        spec_str = str(spec_val).strip() if isinstance(spec_val, str) and spec_val.strip() else None
+        if spec_val is not None and not isinstance(spec_val, str):
+            return _invalid_review(
+                raw_text,
+                f"findings[{idx}].regression_test_spec must be a string or null.",
+                summary=summary,
+                dropped=dropped,
+            )
+        spec_str = spec_val.strip() if isinstance(spec_val, str) and spec_val.strip() else None
+
         findings.append(
             ReviewFinding(
                 threatened_commit_id=cid,
-                affected_file=str(item.get("affected_file", "")).strip(),
-                causal_quote=str(item.get("causal_quote", "")).strip(),
-                rationale=str(item.get("rationale", "")).strip(),
+                affected_file=extracted["affected_file"],
+                causal_quote=extracted["causal_quote"],
+                input=extracted["input"],
+                base_result=extracted["base_result"],
+                proposed_result=extracted["proposed_result"],
+                rationale=extracted["rationale"],
                 regression_test_spec=spec_str,
             )
         )
-        if len(findings) >= 5:
-            break
 
     return ReviewVerdict(
         advisory_level=level,
@@ -242,6 +343,7 @@ def parse_review_response(
         findings=findings,
         consultative_only=True,
         ci_blocking=False,
+        raw_valid=True,
         raw_text=raw_text,
         parse_error=None,
         dropped_commit_ids=dropped,
@@ -279,7 +381,7 @@ def run_consultative_review(
     use_response_format: bool = True,
 ) -> ReviewRunResult:
     """Run Verb 2 consultative PR review reusing the exact cached full-history prefix."""
-    prefix, _est_tokens, included_ids = build_full_context_prefix(
+    prefix, _est_tokens, included_ids, _omitted_files = build_full_context_prefix(
         commit_docs, snapshot_docs, max_tokens=max_context_tokens
     )
     allowed_ids = set(included_ids)

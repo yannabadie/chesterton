@@ -1,15 +1,18 @@
 {
-  "schema_version": "1.0",
-  "generated_at": "2026-12-13T16:59:22.519255+00:00",
-  "elapsed_seconds": 2032.04,
+  "schema_version": "1.1",
+  "generated_at": "2026-12-13T17:53:25.732359+00:00",
+  "elapsed_seconds": 2009.2,
+  "report_provenance": "description available at extraction (initial revision unverified)",
+  "window_selection_note": "localization within preselected window; prospective usage starts from last known good release",
   "parameters": {
     "target_total": 60,
     "target_django": 40,
     "target_curl": 20,
     "min_year": 2022,
     "chars_per_token": 3.55,
-    "max_total_tokens": 3850000,
+    "max_total_tokens": 3750000,
     "django_min_total_tokens": 2500000,
+    "hard_stratum_threshold": 10,
     "retrieval_backend": "fastembed:BAAI/bge-small-en-v1.5"
   },
   "funnel": {
@@ -80,6 +83,7 @@
     }
   },
   "retrieval_strata": {
+    "note": "Frozen initial extraction ranks (15692b4); hard stratum is initial_rrf_rank > 10.",
     "overall": {
       "<=10": 45,
       "11-50": 10,
@@ -97,6 +101,39 @@
         ">50": 2
       }
     },
+    "hard_stratum_gt10": {
+      "count": 15,
+      "django": 9,
+      "curl": 6,
+      "in_pilot_g1": 6,
+      "pair_ids": [
+        "django-003",
+        "django-004",
+        "django-006",
+        "django-009",
+        "django-011",
+        "django-025",
+        "django-030",
+        "django-039",
+        "django-040",
+        "curl-002",
+        "curl-008",
+        "curl-010",
+        "curl-011",
+        "curl-012",
+        "curl-013"
+      ]
+    },
+    "descriptive_gt50": {
+      "count": 5,
+      "pair_ids": [
+        "django-003",
+        "django-011",
+        "django-040",
+        "curl-002",
+        "curl-011"
+      ]
+    },
     "rrf_rank_summary": {
       "min": 1,
       "median": 3.5,
@@ -111,6 +148,31 @@
       "min": 1,
       "median": 6.5,
       "max": 237
+    }
+  },
+  "cleaned_retrieval_strata": {
+    "note": "Recalculated after Astra \u00a71 report & comment cleaning (descriptive only).",
+    "overall": {
+      "<=10": 44,
+      "11-50": 12,
+      ">50": 4
+    },
+    "by_repo": {
+      "django": {
+        "<=10": 34,
+        "11-50": 7,
+        ">50": 3
+      },
+      "curl": {
+        "<=10": 10,
+        "11-50": 5,
+        ">50": 1
+      }
+    },
+    "rrf_rank_summary": {
+      "min": 1,
+      "median": 3.5,
+      "max": 201
     }
   },
   "pilot_g1": {
@@ -142,23 +204,24 @@
       "<=10": 6,
       "11-50": 2,
       ">50": 4
-    }
+    },
+    "hard_stratum_gt10_count": 6
   },
   "token_stats": {
     "overall": {
-      "min": 1725469,
-      "median": 2979572,
-      "max": 3849986
+      "min": 1725463,
+      "median": 2979518,
+      "max": 3749773
     },
     "django": {
-      "min": 2967051,
-      "median": 2984387,
-      "max": 3244499
+      "min": 2966989,
+      "median": 2984328,
+      "max": 3244300
     },
     "curl": {
-      "min": 1725469,
-      "median": 2040735,
-      "max": 3849986
+      "min": 1725463,
+      "median": 2040728,
+      "max": 3749773
     }
   }
 }

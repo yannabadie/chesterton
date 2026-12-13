@@ -2,14 +2,21 @@
 
 from __future__ import annotations
 
+import contextlib
+import datetime as dt
+from collections.abc import Iterator
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import httpx
 import pytest
 
+from chesterton import savant_client
 from chesterton.savant_client import (
+    FREE_PREVIEW_CUTOFF_UTC,
     IncompleteResponseError,
+    PaidCallBlockedError,
     SavantClient,
     SavantConfig,
 )
@@ -147,3 +154,90 @@ def test_responses_create_parses_stateful_turn() -> None:
     assert res.response_id == "resp_abc123"
     assert res.content == "Answer"
     assert res.cache_hit_rate == pytest.approx(2_490_000 / 2_500_000)
+
+
+def test_savant_config_defaults_to_zero_retries() -> None:
+    cfg = SavantConfig(api_key="test-key")
+    assert cfg.max_retries == 0
+
+
+def test_chat_stream_enforces_cutoff_after_acquiring_lock(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """If the clock crosses FREE_PREVIEW_CUTOFF_UTC while waiting for the lock, block the call."""
+    before_cutoff = FREE_PREVIEW_CUTOFF_UTC - dt.timedelta(seconds=30)
+    after_cutoff = FREE_PREVIEW_CUTOFF_UTC + dt.timedelta(seconds=5)
+    state = {"now": before_cutoff, "lock_entered": False, "api_called": False}
+
+    class _StepDateTime(dt.datetime):
+        @classmethod
+        def now(cls, tz: dt.tzinfo | None = None) -> dt.datetime:
+            cur = state["now"]
+            return cur if tz is not None else cur.replace(tzinfo=None)
+
+    @contextlib.contextmanager
+    def _advancing_lock(lock_path: Path | None, payload_chars: int) -> Iterator[None]:
+        assert lock_path is not None
+        assert payload_chars > 0
+        state["lock_entered"] = True
+        # Simulate waiting on the lock until after the free-window cutoff
+        state["now"] = after_cutoff
+        yield
+
+    class _NeverCalledCompletions:
+        def create(self, **kwargs: Any) -> Any:
+            state["api_called"] = True
+            raise AssertionError("OpenAI completions.create must NOT be called past cutoff!")
+
+    fake = SimpleNamespace(chat=SimpleNamespace(completions=_NeverCalledCompletions()))
+    monkeypatch.delenv("ALLOW_PAID_SUBQ", raising=False)
+    monkeypatch.setattr(savant_client.dt, "datetime", _StepDateTime)
+    monkeypatch.setattr(savant_client, "_maybe_serialize", _advancing_lock)
+
+    client = SavantClient(
+        SavantConfig(api_key="test-key", big_call_lock=tmp_path / "big.lock"),
+        openai_client=fake,  # type: ignore[arg-type]
+    )
+    client._is_mock_openai = False
+
+    with pytest.raises(PaidCallBlockedError):
+        client.chat_stream(
+            system_prompt="sys",
+            corpus_prefix="PREFIX",
+            question="Q",
+        )
+
+    assert state["lock_entered"] is True
+    assert state["api_called"] is False
+
+
+def test_responses_create_enforces_cutoff_before_http_post(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    before_cutoff = FREE_PREVIEW_CUTOFF_UTC - dt.timedelta(seconds=10)
+    after_cutoff = FREE_PREVIEW_CUTOFF_UTC + dt.timedelta(seconds=10)
+    calls = {"n": 0, "http_called": False}
+
+    class _StepDateTime(dt.datetime):
+        @classmethod
+        def now(cls, tz: dt.tzinfo | None = None) -> dt.datetime:
+            calls["n"] += 1
+            cur = before_cutoff if calls["n"] == 1 else after_cutoff
+            return cur if tz is not None else cur.replace(tzinfo=None)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["http_called"] = True
+        raise AssertionError("HTTP post must NOT be called past cutoff!")
+
+    monkeypatch.delenv("ALLOW_PAID_SUBQ", raising=False)
+    monkeypatch.setattr(savant_client.dt, "datetime", _StepDateTime)
+
+    http = httpx.Client(base_url="https://api.subq.ai/v1", transport=httpx.MockTransport(handler))
+    client = SavantClient(SavantConfig(api_key="test-key"), http_client=http)
+    client._is_mock_http = False
+
+    with pytest.raises(PaidCallBlockedError):
+        client.responses_create(input_text="Follow up")
+
+    assert calls["n"] >= 2
+    assert calls["http_called"] is False

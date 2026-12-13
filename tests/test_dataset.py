@@ -7,7 +7,9 @@ from pathlib import Path
 
 import pytest
 
+from chesterton.corpus import CorpusDocument
 from chesterton.dataset import (
+    MAX_TOTAL_TOKENS,
     PublicPairEntry,
     SealedAnswerEntry,
     build_blind_bug_report,
@@ -369,3 +371,134 @@ def test_reconstruct_pair_corpus_and_compute_retrieval_ranks(tmp_path: Path) -> 
     )
     assert ranks["rrf_rank"] == 1
     assert ranks["retrieval_stratum"] == "<=10"
+
+
+def test_build_blind_bug_report_strips_cve_attribution_solution_and_metadata() -> None:
+    assert MAX_TOTAL_TOKENS == 3_750_000
+
+    title = (
+        "Malformed Accept header crashes HttpRequest.accepts() (HTTP 500) since CVE-2026-84429 fix"
+    )
+    body = (
+        "Since the CVE-2026-84429 fix (5.2.18 / 6.0.9), which made `parse_header_parameters()` "
+        "use `email.message.Message`, short Accept headers raise `ValueError`.\n\n"
+        " * 6.1.3: 500\n"
+        " * 6.1.1: 204\n\n"
+        "The CVE fix widened what triggers it.\n\n"
+        "A possible fix is to skip invalid media ranges. I have a patch and can open a PR.\n\n"
+        "Related but distinct: #37445.\n\n"
+        "Reported by Alice Example\n"
+        "AI disclosure: Tool X was used.\n\n"
+        "== Proposed solution\n\n"
+        "Change foo() to return [] instead.\n"
+    )
+    cleaned = build_blind_bug_report(title, body)
+    assert "CVE-2026-84429" not in cleaned
+    assert "parse_header_parameters" not in cleaned
+    assert "possible fix" not in cleaned.lower()
+    assert "open a pr" not in cleaned.lower()
+    assert "Proposed solution" not in cleaned
+    assert "Alice Example" not in cleaned
+    assert "AI disclosure" not in cleaned
+    assert "6.1.3: 500" in cleaned
+    assert "6.1.1: 204" in cleaned
+    assert (
+        "short Accept headers raise `ValueError`." in cleaned
+        or "Short Accept headers raise `ValueError`." in cleaned
+    )
+    assert verify_scrubbed_report_clean(cleaned, bad_sha=BAD_SHA, fix_sha=FIX_SHA) == []
+
+
+def test_build_blind_bug_report_strips_diff_headers_and_conjecture_and_keeps_assertions() -> None:
+    title = "bulk_update() mishandles JSONField None"
+    body = (
+        "Failing test:\n"
+        "{{{#!diff\n"
+        "diff --git a/tests/queries/test_bulk_update.py b/tests/queries/test_bulk_update.py\n"
+        "index 765fa934ca..2d24a74a60 100644\n"
+        "--- a/tests/queries/test_bulk_update.py\n"
+        "+++ b/tests/queries/test_bulk_update.py\n"
+        "@@ -300,6 +300,10 @@ class BulkUpdateTests(TestCase):\n"
+        "     def surrounding_context(self):\n"
+        "         pass\n"
+        "+    def test_json_field_none(self):\n"
+        "+        self.assertSequenceEqual(qs, [obj])\n"
+        "}}}\n\n"
+        "The same query worked in Django 6.0. The problem might be related to #37466.\n"
+        "Maybe broken by "
+        "https://github.com/curl/curl/commit/4d025fd9120603dfbb3a9bd40747d954de9e9147 ?\n\n"
+        "### curl/libcurl version\n\n"
+        "curl 8.16.0 (aarch64)\n"
+        "Release-Date: 2025-09-10\n\n"
+        "### operating system\n\n"
+        "Linux 0219521c82a8 6.10.14-linuxkit\n"
+    )
+    cleaned = build_blind_bug_report(title, body)
+    assert "diff --git" not in cleaned
+    assert "test_bulk_update.py" not in cleaned
+    assert "@@ -300" not in cleaned
+    assert "surrounding_context" not in cleaned
+    assert "def test_json_field_none(self):" in cleaned
+    assert "self.assertSequenceEqual(qs, [obj])" in cleaned
+    assert "worked in Django 6.0" in cleaned
+    assert "might be related" not in cleaned
+    assert "Maybe broken by" not in cleaned
+    assert "Release-Date" not in cleaned
+    assert "2025-09-10" not in cleaned
+    assert "linuxkit" not in cleaned
+    assert "curl 8.16.0" in cleaned
+
+
+def test_verify_scrubbed_report_clean_catches_cve_and_unique_target_refs() -> None:
+    # Residual CVE and GHSA are rejected
+    viols = verify_scrubbed_report_clean(
+        "Crash after CVE-2025-26699 and GHSA-abcd-1234-ef56",
+        bad_sha=BAD_SHA,
+        fix_sha=FIX_SHA,
+    )
+    assert "residual_cve" in viols
+    assert "residual_ghsa" in viols
+
+    # python@3.11 is NOT rejected as an email
+    assert (
+        verify_scrubbed_report_clean(
+            'File "/opt/homebrew/Cellar/python@3.11/3.11.6_1/lib/app.py", line 10',
+            bad_sha=BAD_SHA,
+            fix_sha=FIX_SHA,
+        )
+        == []
+    )
+
+    # Unique non-code reference token matching ONLY bad_doc_id in window is rejected
+    docs = [
+        CorpusDocument(
+            doc_id="c00001",
+            kind="commit",
+            title="unrelated commit",
+            content="COMMIT c00001 | 2025-01-01 | unrelated\nSee RFC 9110.",
+        ),
+        CorpusDocument(
+            doc_id="c00002",
+            kind="commit",
+            title="fix CWE-999 handling",
+            content="COMMIT c00002 | 2025-02-01 | fix CWE-999 handling\nSee RFC 9110.",
+        ),
+    ]
+    unique_viols = verify_scrubbed_report_clean(
+        "Parser fails on CWE-999 input under RFC 9110.",
+        bad_sha=BAD_SHA,
+        fix_sha=FIX_SHA,
+        window_commit_docs=docs,
+        bad_doc_id="c00002",
+    )
+    assert unique_viols == ["unique_target_ref:CWE-999"]
+
+    # Non-unique token (RFC 9110 matches both c00001 and c00002) is allowed
+    shared_viols = verify_scrubbed_report_clean(
+        "Parser fails on input under RFC 9110.",
+        bad_sha=BAD_SHA,
+        fix_sha=FIX_SHA,
+        window_commit_docs=docs,
+        bad_doc_id="c00002",
+    )
+    assert shared_viols == []

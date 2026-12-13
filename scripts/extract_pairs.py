@@ -29,7 +29,10 @@ from chesterton.dataset import (
     DEFAULT_MAX_COMMIT_CHARS,
     DJANGO_MIN_TOTAL_TOKENS,
     DJANGO_PATHSPECS,
+    HARD_STRATUM_THRESHOLD,
     MAX_TOTAL_TOKENS,
+    REPORT_PROVENANCE_NOTE,
+    WINDOW_SELECTION_NOTE,
     ExtractionStats,
     PublicPairEntry,
     RawCandidate,
@@ -39,6 +42,7 @@ from chesterton.dataset import (
     build_curl_window,
     build_django_window,
     check_report_leakage,
+    classify_rank_stratum,
     commit_touches_pathspecs,
     compute_retrieval_ranks,
     estimate_docs_tokens,
@@ -230,7 +234,12 @@ def _extract_repo_pairs(
                 continue
 
             # Load production snapshot at fix_sha~1 and build unbiased chronological commit window
-            snapshot_docs = load_snapshot_at_ref(repo_path, snapshot_ref, pathspecs=list(pathspecs))
+            snapshot_docs = load_snapshot_at_ref(
+                repo_path,
+                snapshot_ref,
+                pathspecs=list(pathspecs),
+                scrub_comments=True,
+            )
             snapshot_est_tokens = estimate_docs_tokens(
                 snapshot_docs, chars_per_token=CHARS_PER_TOKEN
             )
@@ -261,6 +270,17 @@ def _extract_repo_pairs(
                 stats.reject(win_err or "window_build_failed")
                 continue
 
+            window_residual = verify_scrubbed_report_clean(
+                scrubbed_report,
+                bad_sha=bad_sha,
+                fix_sha=cand.fix_sha,
+                window_commit_docs=win.docs_anon,
+                bad_doc_id=win.bad_doc_id,
+            )
+            if window_residual:
+                stats.reject(f"residual_leak_in_window:{window_residual[0]}")
+                continue
+
             seen_bad_shas.add(bad_sha)
             seen_tickets.add(chosen_ticket)
             stats.accepted += 1
@@ -288,6 +308,7 @@ def _extract_repo_pairs(
                     "commit_count": len(win.docs_anon),
                     "diffs_est_tokens": win.diffs_est_tokens,
                     "total_est_tokens": snapshot_est_tokens + win.diffs_est_tokens,
+                    "max_commit_chars": win.max_commit_chars,
                     "bad_doc_id": win.bad_doc_id,
                     "bad_commit_index_1based": win.bad_commit_index_1based,
                     "bug_report_scrubbed": scrubbed_report,
@@ -305,6 +326,147 @@ def _extract_repo_pairs(
     return accepted, stats
 
 
+def _regenerate_from_frozen(
+    *,
+    frozen_sealed_path: Path,
+    django_repo: Path,
+    curl_repo: Path,
+    cache_dir: Path,
+) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
+    """Re-clean and rebuild windows for an exact frozen set of 60 pair_ids."""
+    frozen_payload = json.loads(frozen_sealed_path.read_text(encoding="utf-8"))
+    frozen_answers: list[dict[str, Any]] = list(frozen_payload["answers"])
+    curl_cache = _load_json_cache(cache_dir / "curl_issues.json")
+    django_cache = _load_json_cache(cache_dir / "django_tickets.json")
+
+    records: list[dict[str, Any]] = []
+    frozen_by_id: dict[str, dict[str, Any]] = {}
+
+    with httpx.Client(timeout=20.0, follow_redirects=True) as http_client:
+        for ans in frozen_answers:
+            pid = str(ans["pair_id"])
+            slug = str(ans["repo_slug"])
+            repo_path = curl_repo if slug == "curl" else django_repo
+            pathspecs = list(CURL_PATHSPECS if slug == "curl" else DJANGO_PATHSPECS)
+            fix_sha = str(ans["fix_sha"])
+            bad_sha = str(ans["bad_sha_real"])
+            issue_id = str(ans["issue_id"])
+
+            snapshot_ref = resolve_commit_sha(repo_path, f"{fix_sha}~1")
+            if snapshot_ref is None:
+                raise RuntimeError(f"Frozen pair {pid}: snapshot_ref {fix_sha}~1 unresolvable.")
+
+            if slug == "curl":
+                fetched = fetch_curl_github_issue(issue_id, cache=curl_cache)
+            else:
+                fetched = fetch_django_trac_ticket(issue_id, client=http_client, cache=django_cache)
+            if fetched.get("error"):
+                raise RuntimeError(f"Frozen pair {pid} (#{issue_id}): fetch error {fetched}")
+
+            title = str(fetched.get("title") or "")
+            body = str(fetched.get("body") or "")
+            scrubbed_report = build_blind_bug_report(title, body)
+            if len(scrubbed_report) < 80:
+                raise RuntimeError(
+                    f"Frozen pair {pid}: cleaned report too short ({len(scrubbed_report)} chars)."
+                )
+
+            skipped_files: list[str] = []
+            snapshot_docs = load_snapshot_at_ref(
+                repo_path,
+                snapshot_ref,
+                pathspecs=pathspecs,
+                scrub_comments=True,
+                skipped_paths=skipped_files,
+            )
+            if skipped_files:
+                raise RuntimeError(
+                    f"Frozen pair {pid}: unexpected snapshot file skips: {skipped_files}"
+                )
+            snapshot_est_tokens = estimate_docs_tokens(
+                snapshot_docs, chars_per_token=CHARS_PER_TOKEN
+            )
+
+            if slug == "curl":
+                win, win_err = build_curl_window(
+                    repo_path,
+                    bad_sha=bad_sha,
+                    snapshot_ref=snapshot_ref,
+                    snapshot_est_tokens=snapshot_est_tokens,
+                    max_total_tokens=MAX_TOTAL_TOKENS,
+                    max_commit_chars=DEFAULT_MAX_COMMIT_CHARS,
+                )
+            else:
+                win, win_err = build_django_window(
+                    repo_path,
+                    bad_sha=bad_sha,
+                    snapshot_ref=snapshot_ref,
+                    snapshot_est_tokens=snapshot_est_tokens,
+                    max_total_tokens=MAX_TOTAL_TOKENS,
+                    min_total_tokens=DJANGO_MIN_TOTAL_TOKENS,
+                    max_commit_chars=DEFAULT_MAX_COMMIT_CHARS,
+                )
+            if win is None:
+                raise RuntimeError(f"Frozen pair {pid}: window build failed ({win_err}).")
+
+            violations = verify_scrubbed_report_clean(
+                scrubbed_report,
+                bad_sha=bad_sha,
+                fix_sha=fix_sha,
+                window_commit_docs=win.docs_anon,
+                bad_doc_id=win.bad_doc_id,
+            )
+            if violations:
+                raise RuntimeError(
+                    f"Frozen pair {pid}: residual leakage after cleaning: {violations}"
+                )
+
+            total_toks = snapshot_est_tokens + win.diffs_est_tokens
+            if total_toks > MAX_TOTAL_TOKENS:
+                raise RuntimeError(
+                    f"Frozen pair {pid}: total_est_tokens {total_toks:,} > {MAX_TOTAL_TOKENS:,}"
+                )
+
+            frozen_by_id[pid] = ans
+            records.append(
+                {
+                    "pair_id": pid,
+                    "repo": str(ans["repo"]),
+                    "repo_slug": slug,
+                    "repo_path": str(repo_path),
+                    "year": int(ans["year"]),
+                    "issue_id": issue_id,
+                    "issue_source": str(ans["issue_source"]),
+                    "fix_sha": fix_sha,
+                    "fix_date": str(ans["fix_date"]),
+                    "bad_sha_real": bad_sha,
+                    "snapshot_ref": snapshot_ref,
+                    "window_start_ref": win.window_start_ref,
+                    "rev_range": win.rev_range,
+                    "pathspecs": pathspecs,
+                    "snapshot_file_count": len(snapshot_docs),
+                    "snapshot_est_tokens": snapshot_est_tokens,
+                    "commit_count": len(win.docs_anon),
+                    "diffs_est_tokens": win.diffs_est_tokens,
+                    "total_est_tokens": total_toks,
+                    "max_commit_chars": win.max_commit_chars,
+                    "bad_doc_id": win.bad_doc_id,
+                    "bad_commit_index_1based": win.bad_commit_index_1based,
+                    "bug_report_scrubbed": scrubbed_report,
+                }
+            )
+            print(
+                f"[frozen:{slug}] {pid} (#{issue_id}) commits={len(win.docs_anon)} "
+                f"bad_idx={win.bad_commit_index_1based} cap={win.max_commit_chars} "
+                f"tokens={total_toks:,} clean=OK",
+                flush=True,
+            )
+
+    _save_json_cache(cache_dir / "curl_issues.json", curl_cache)
+    _save_json_cache(cache_dir / "django_tickets.json", django_cache)
+    return records, frozen_by_id
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Extract 60 strictly blind zero-leakage regression pairs from curl and django."
@@ -318,6 +480,24 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--threads-per-worker", type=int, default=2)
     parser.add_argument("--cache-dir", type=Path, default=Path("/tmp/chesterton_cache"))
+    parser.add_argument(
+        "--freeze-from-sealed",
+        type=Path,
+        default=None,
+        help=(
+            "Regenerate exact frozen pair_ids, pilot_g1 flags, and initial RRF ranks "
+            "from a sealed JSON."
+        ),
+    )
+    parser.add_argument(
+        "--freeze-from-audit",
+        type=Path,
+        default=None,
+        help=(
+            "Optional prior extraction_audit.json whose funnel counts are preserved "
+            "during frozen regen."
+        ),
+    )
     parser.add_argument(
         "--out-manifest",
         type=Path,
@@ -336,37 +516,58 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     t0 = time.time()
-    print("=== Phase 1: Extracting curl/curl pairs ===", flush=True)
-    curl_records, curl_stats = _extract_repo_pairs(
-        repo_slug="curl",
-        repo_path=args.curl_repo,
-        target_count=args.target_curl,
-        min_year=args.min_year,
-        cache_path=args.cache_dir / "curl_issues.json",
-    )
+    frozen_by_id: dict[str, dict[str, Any]] | None = None
+    prior_funnel: dict[str, Any] | None = None
+    django_stats = ExtractionStats()
+    curl_stats = ExtractionStats()
 
-    django_needed = max(args.target_django, args.target_total - len(curl_records))
-    print(
-        f"=== Phase 2: Extracting django/django pairs (target={django_needed}, "
-        f"curl yielded {len(curl_records)}) ===",
-        flush=True,
-    )
-    with httpx.Client(timeout=20.0, follow_redirects=True) as http_client:
-        django_records, django_stats = _extract_repo_pairs(
-            repo_slug="django",
-            repo_path=args.django_repo,
-            target_count=django_needed,
+    if args.freeze_from_sealed is not None:
+        print(
+            f"=== Phase 1-2: Regenerating exact frozen pairs from {args.freeze_from_sealed} ===",
+            flush=True,
+        )
+        all_records, frozen_by_id = _regenerate_from_frozen(
+            frozen_sealed_path=args.freeze_from_sealed,
+            django_repo=args.django_repo,
+            curl_repo=args.curl_repo,
+            cache_dir=args.cache_dir,
+        )
+        if args.freeze_from_audit is not None and args.freeze_from_audit.exists():
+            prior_funnel = json.loads(args.freeze_from_audit.read_text(encoding="utf-8")).get(
+                "funnel"
+            )
+    else:
+        print("=== Phase 1: Extracting curl/curl pairs ===", flush=True)
+        curl_records, curl_stats = _extract_repo_pairs(
+            repo_slug="curl",
+            repo_path=args.curl_repo,
+            target_count=args.target_curl,
             min_year=args.min_year,
-            cache_path=args.cache_dir / "django_tickets.json",
-            http_client=http_client,
+            cache_path=args.cache_dir / "curl_issues.json",
         )
 
-    all_records = django_records + curl_records
-    if len(all_records) != args.target_total:
-        raise RuntimeError(
-            f"Expected {args.target_total} total pairs, got {len(all_records)} "
-            f"(django={len(django_records)}, curl={len(curl_records)})."
+        django_needed = max(args.target_django, args.target_total - len(curl_records))
+        print(
+            f"=== Phase 2: Extracting django/django pairs (target={django_needed}, "
+            f"curl yielded {len(curl_records)}) ===",
+            flush=True,
         )
+        with httpx.Client(timeout=20.0, follow_redirects=True) as http_client:
+            django_records, django_stats = _extract_repo_pairs(
+                repo_slug="django",
+                repo_path=args.django_repo,
+                target_count=django_needed,
+                min_year=args.min_year,
+                cache_path=args.cache_dir / "django_tickets.json",
+                http_client=http_client,
+            )
+
+        all_records = django_records + curl_records
+        if len(all_records) != args.target_total:
+            raise RuntimeError(
+                f"Expected {args.target_total} total pairs, got {len(all_records)} "
+                f"(django={len(django_records)}, curl={len(curl_records)})."
+            )
 
     print(
         f"=== Phase 3: Computing honest BM25 + FastEmbed ({FASTEMBED_MODEL}) ranks "
@@ -381,7 +582,7 @@ def main(argv: list[str] | None = None) -> int:
             rec["pathspecs"],
             rec["bug_report_scrubbed"],
             rec["bad_doc_id"],
-            DEFAULT_MAX_COMMIT_CHARS,
+            int(rec.get("max_commit_chars", DEFAULT_MAX_COMMIT_CHARS)),
         )
         for rec in all_records
     ]
@@ -417,6 +618,13 @@ def main(argv: list[str] | None = None) -> int:
     for rec in all_records:
         pid = rec["pair_id"]
         rinfo = ranks_by_id[pid]
+        frozen_ans = frozen_by_id.get(pid) if frozen_by_id is not None else None
+
+        init_bm25 = int(frozen_ans["bm25_rank"]) if frozen_ans else int(rinfo["bm25_rank"])
+        init_dense = int(frozen_ans["dense_rank"]) if frozen_ans else int(rinfo["dense_rank"])
+        init_rrf = int(frozen_ans["rrf_rank"]) if frozen_ans else int(rinfo["rrf_rank"])
+        init_stratum = classify_rank_stratum(init_rrf)
+
         pub = PublicPairEntry(
             pair_id=pid,
             repo=rec["repo"],
@@ -432,8 +640,8 @@ def main(argv: list[str] | None = None) -> int:
             diffs_est_tokens=rec["diffs_est_tokens"],
             total_est_tokens=rec["total_est_tokens"],
             chars_per_token=CHARS_PER_TOKEN,
-            max_commit_chars=DEFAULT_MAX_COMMIT_CHARS,
-            pilot_g1=False,
+            max_commit_chars=int(rec.get("max_commit_chars", DEFAULT_MAX_COMMIT_CHARS)),
+            pilot_g1=bool(frozen_ans["pilot_g1"]) if frozen_ans else False,
             bug_report_scrubbed=rec["bug_report_scrubbed"],
         )
         sealed = SealedAnswerEntry(
@@ -449,19 +657,30 @@ def main(argv: list[str] | None = None) -> int:
             bad_doc_id=rec["bad_doc_id"],
             bad_commit_index_1based=rec["bad_commit_index_1based"],
             commit_count=rec["commit_count"],
-            bm25_rank=rinfo["bm25_rank"],
-            dense_rank=rinfo["dense_rank"],
-            rrf_rank=rinfo["rrf_rank"],
+            bm25_rank=init_bm25,
+            dense_rank=init_dense,
+            rrf_rank=init_rrf,
             bm25_score=rinfo["bm25_score"],
             dense_score=rinfo["dense_score"],
             rrf_score=rinfo["rrf_score"],
-            retrieval_stratum=rinfo["retrieval_stratum"],
+            retrieval_stratum=init_stratum,
             retrieval_backend=rinfo["retrieval_backend"],
-            pilot_g1=False,
+            pilot_g1=bool(frozen_ans["pilot_g1"]) if frozen_ans else False,
+            initial_bm25_rank=init_bm25,
+            initial_dense_rank=init_dense,
+            initial_rrf_rank=init_rrf,
+            cleaned_bm25_rank=int(rinfo["bm25_rank"]),
+            cleaned_dense_rank=int(rinfo["dense_rank"]),
+            cleaned_rrf_rank=int(rinfo["rrf_rank"]),
+            cleaned_retrieval_stratum=rinfo["retrieval_stratum"],
+            hard_stratum_gt10=init_rrf > HARD_STRATUM_THRESHOLD,
         )
         paired.append((pub, sealed))
 
-    pilot_ids = select_pilot_g1(paired, django_count=8, curl_count=4, min_hard_stratum=4)
+    if frozen_by_id is not None:
+        pilot_ids = {pid for pid, ans in frozen_by_id.items() if ans.get("pilot_g1")}
+    else:
+        pilot_ids = select_pilot_g1(paired, django_count=8, curl_count=4, min_hard_stratum=4)
     public_entries: list[PublicPairEntry] = []
     sealed_entries: list[SealedAnswerEntry] = []
     for pub, sealed in paired:
@@ -486,6 +705,23 @@ def main(argv: list[str] | None = None) -> int:
         sc = Counter(s.retrieval_stratum for s in sealed_entries if s.repo_slug == slug)
         strata_by_repo[slug] = {k: sc.get(k, 0) for k in ("<=10", "11-50", ">50")}
 
+    cleaned_strata_overall = Counter(
+        s.cleaned_retrieval_stratum or s.retrieval_stratum for s in sealed_entries
+    )
+    cleaned_strata_by_repo: dict[str, dict[str, int]] = {}
+    for slug in ("django", "curl"):
+        sc = Counter(
+            s.cleaned_retrieval_stratum or s.retrieval_stratum
+            for s in sealed_entries
+            if s.repo_slug == slug
+        )
+        cleaned_strata_by_repo[slug] = {k: sc.get(k, 0) for k in ("<=10", "11-50", ">50")}
+
+    hard_entries = [
+        s for s in sealed_entries if (s.initial_rrf_rank or s.rrf_rank) > HARD_STRATUM_THRESHOLD
+    ]
+    gt50_entries = [s for s in sealed_entries if (s.initial_rrf_rank or s.rrf_rank) > 50]
+
     pilot_sealed = [s for s in sealed_entries if s.pilot_g1]
     pilot_by_repo = Counter(s.repo_slug for s in pilot_sealed)
     pilot_by_year = Counter(str(s.year) for s in pilot_sealed)
@@ -498,25 +734,42 @@ def main(argv: list[str] | None = None) -> int:
     generated_at = datetime.now(UTC).isoformat()
 
     manifest_payload = {
-        "schema_version": "1.0",
+        "schema_version": "1.1",
         "generated_at": generated_at,
+        "report_provenance": REPORT_PROVENANCE_NOTE,
+        "window_selection_note": WINDOW_SELECTION_NOTE,
         "chars_per_token": CHARS_PER_TOKEN,
         "max_total_tokens": MAX_TOTAL_TOKENS,
+        "hard_stratum_threshold": HARD_STRATUM_THRESHOLD,
+        "hard_stratum_count": len(hard_entries),
         "pair_count": len(public_entries),
         "pilot_g1_count": len(pilot_ids),
         "pairs": [asdict(p) for p in public_entries],
     }
     sealed_payload = {
-        "schema_version": "1.0",
+        "schema_version": "1.1",
         "generated_at": generated_at,
         "retrieval_backend": f"fastembed:{FASTEMBED_MODEL}",
+        "hard_stratum_threshold": HARD_STRATUM_THRESHOLD,
+        "hard_stratum_count": len(hard_entries),
         "pair_count": len(sealed_entries),
         "answers": [asdict(s) for s in sealed_entries],
     }
+    funnel_block = prior_funnel or {
+        "total_scanned": django_stats.scanned + curl_stats.scanned,
+        "total_accepted": len(public_entries),
+        "total_rejected": (
+            sum(django_stats.rejections.values()) + sum(curl_stats.rejections.values())
+        ),
+        "django": django_stats.to_dict(),
+        "curl": curl_stats.to_dict(),
+    }
     audit_payload = {
-        "schema_version": "1.0",
+        "schema_version": "1.1",
         "generated_at": generated_at,
         "elapsed_seconds": round(time.time() - t0, 2),
+        "report_provenance": REPORT_PROVENANCE_NOTE,
+        "window_selection_note": WINDOW_SELECTION_NOTE,
         "parameters": {
             "target_total": args.target_total,
             "target_django": args.target_django,
@@ -525,25 +778,32 @@ def main(argv: list[str] | None = None) -> int:
             "chars_per_token": CHARS_PER_TOKEN,
             "max_total_tokens": MAX_TOTAL_TOKENS,
             "django_min_total_tokens": DJANGO_MIN_TOTAL_TOKENS,
+            "hard_stratum_threshold": HARD_STRATUM_THRESHOLD,
             "retrieval_backend": f"fastembed:{FASTEMBED_MODEL}",
         },
-        "funnel": {
-            "total_scanned": django_stats.scanned + curl_stats.scanned,
-            "total_accepted": len(public_entries),
-            "total_rejected": (
-                sum(django_stats.rejections.values()) + sum(curl_stats.rejections.values())
-            ),
-            "django": django_stats.to_dict(),
-            "curl": curl_stats.to_dict(),
-        },
+        "funnel": funnel_block,
         "accepted_breakdown": {
             "by_repo": dict(sorted(accepted_by_repo.items())),
             "by_year": dict(sorted(accepted_by_year.items(), reverse=True)),
             "by_repo_and_year": accepted_by_repo_year,
         },
         "retrieval_strata": {
+            "note": (
+                "Frozen initial extraction ranks (15692b4); hard stratum is initial_rrf_rank > 10."
+            ),
             "overall": {k: strata_overall.get(k, 0) for k in ("<=10", "11-50", ">50")},
             "by_repo": strata_by_repo,
+            "hard_stratum_gt10": {
+                "count": len(hard_entries),
+                "django": sum(1 for s in hard_entries if s.repo_slug == "django"),
+                "curl": sum(1 for s in hard_entries if s.repo_slug == "curl"),
+                "in_pilot_g1": sum(1 for s in hard_entries if s.pilot_g1),
+                "pair_ids": [s.pair_id for s in hard_entries],
+            },
+            "descriptive_gt50": {
+                "count": len(gt50_entries),
+                "pair_ids": [s.pair_id for s in gt50_entries],
+            },
             "rrf_rank_summary": {
                 "min": min(s.rrf_rank for s in sealed_entries),
                 "median": statistics.median(s.rrf_rank for s in sealed_entries),
@@ -560,12 +820,25 @@ def main(argv: list[str] | None = None) -> int:
                 "max": max(s.dense_rank for s in sealed_entries),
             },
         },
+        "cleaned_retrieval_strata": {
+            "note": "Recalculated after Astra §1 report & comment cleaning (descriptive only).",
+            "overall": {k: cleaned_strata_overall.get(k, 0) for k in ("<=10", "11-50", ">50")},
+            "by_repo": cleaned_strata_by_repo,
+            "rrf_rank_summary": {
+                "min": min(s.cleaned_rrf_rank or s.rrf_rank for s in sealed_entries),
+                "median": statistics.median(
+                    s.cleaned_rrf_rank or s.rrf_rank for s in sealed_entries
+                ),
+                "max": max(s.cleaned_rrf_rank or s.rrf_rank for s in sealed_entries),
+            },
+        },
         "pilot_g1": {
             "count": len(pilot_sealed),
             "pair_ids": sorted(pilot_ids),
             "by_repo": dict(sorted(pilot_by_repo.items())),
             "by_year": dict(sorted(pilot_by_year.items(), reverse=True)),
             "by_stratum": {k: pilot_by_stratum.get(k, 0) for k in ("<=10", "11-50", ">50")},
+            "hard_stratum_gt10_count": sum(1 for s in pilot_sealed if s.hard_stratum_gt10),
         },
         "token_stats": {
             "overall": {
